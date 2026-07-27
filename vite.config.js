@@ -40,6 +40,8 @@ export default defineConfig({
     outDir: 'dist',
     sourcemap: false,
     minify: true,
+    // Compatibilidad con iOS Safari 14+
+    target: ['es2015', 'safari14', 'chrome87', 'firefox78'],
     rollupOptions: {
       output: {
         manualChunks: (id) => {

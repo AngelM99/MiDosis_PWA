@@ -1,7 +1,16 @@
 import { useState, useEffect, useCallback } from 'react';
 
+// Helper seguro: Notification puede no existir en iOS Safari < 16.4
+const notifSupported = () =>
+  typeof window !== 'undefined' && 'Notification' in window;
+
+const getPermiso = () => {
+  if (!notifSupported()) return 'unsupported';
+  return Notification.permission;
+};
+
 export function useNotifications() {
-  const [permiso, setPermiso] = useState(Notification.permission);
+  const [permiso, setPermiso] = useState(getPermiso);
   const [swRegistration, setSwRegistration] = useState(null);
 
   useEffect(() => {
@@ -9,28 +18,33 @@ export function useNotifications() {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.ready.then((reg) => setSwRegistration(reg));
     }
-    setPermiso(Notification.permission);
+    // Actualizar estado del permiso
+    setPermiso(getPermiso());
   }, []);
 
   const solicitarPermiso = useCallback(async () => {
-    if (!('Notification' in window)) return 'unsupported';
-    const result = await Notification.requestPermission();
-    setPermiso(result);
-    return result;
+    if (!notifSupported()) return 'unsupported';
+    try {
+      const result = await Notification.requestPermission();
+      setPermiso(result);
+      return result;
+    } catch {
+      return 'unsupported';
+    }
   }, []);
 
   const programarNotificacion = useCallback(async ({ id, nombre, dosis, especialidad, hora }) => {
-    if (permiso !== 'granted') return false;
-    
+    if (permiso !== 'granted' || !notifSupported()) return false;
+
     // Calcular timestamp para hoy a la hora dada
     const [h, m] = hora.split(':').map(Number);
     const ahora = new Date();
     const timestamp = new Date();
     timestamp.setHours(h, m, 0, 0);
-    
+
     // También programar 5 minutos antes
     const timestampAnticipado = new Date(timestamp.getTime() - 5 * 60 * 1000);
-    
+
     const payload = {
       title: `💊 Hora de tu medicamento`,
       body: `¡Hola! Te toca tomar ${nombre} ${dosis} de la receta ${especialidad}`,
@@ -60,11 +74,15 @@ export function useNotifications() {
         });
       }
     } else {
-      // Fallback: usar setTimeout directo
+      // Fallback: usar setTimeout directo (solo si Notification existe)
       const delay = timestamp - ahora;
-      if (delay > 0) {
+      if (delay > 0 && notifSupported()) {
         setTimeout(() => {
-          new Notification(payload.title, { body: payload.body, icon: payload.icon });
+          try {
+            new Notification(payload.title, { body: payload.body, icon: payload.icon });
+          } catch {
+            // Silenciar en plataformas sin soporte
+          }
         }, delay);
       }
     }
@@ -85,6 +103,6 @@ export function useNotifications() {
     solicitarPermiso,
     programarNotificacion,
     cancelarNotificacion,
-    soportado: 'Notification' in window,
+    soportado: notifSupported(),
   };
 }

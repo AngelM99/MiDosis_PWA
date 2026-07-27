@@ -1,16 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Bell, BellOff } from 'lucide-react';
-import { format } from 'date-fns';
-import { es } from 'date-fns/locale';
-import { db, recetasDB, medicamentosDB, dosisLogDB } from '../db/database';
+import { db, dosisLogDB } from '../db/database';
 import { useLiveQuery } from 'dexie-react-hooks';
 import MedicationCard from '../components/MedicationCard';
 import PillTabs from '../components/PillTabs';
 import ProgressBar from '../components/ProgressBar';
 import InstallBanner from '../components/InstallBanner';
 import { useNotifications } from '../hooks/useNotifications';
-import { ordenarHorarios } from '../utils/scheduleUtils';
 
 export default function TodayDashboard() {
   const [filtroReceta, setFiltroReceta] = useState('todas');
@@ -93,7 +90,10 @@ export default function TodayDashboard() {
     }
   }, []);
 
-  const fechaHoy = format(new Date(), "EEEE, d 'de' MMMM", { locale: es });
+  // Usar Intl nativo para máxima compatibilidad con iOS Safari
+  const fechaHoy = new Intl.DateTimeFormat('es-MX', {
+    weekday: 'long', day: 'numeric', month: 'long'
+  }).format(new Date());
 
   return (
     <div style={{ paddingBottom: 8 }}>
