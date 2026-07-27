@@ -1,0 +1,51 @@
+# ====================================
+# docker-compose.yml — MiDosis PWA
+# Entorno de desarrollo con HMR
+# Uso: docker compose up --build
+# ====================================
+
+services:
+  midosis-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: midosis_dev
+    ports:
+      - "5173:5173"
+    volumes:
+      # Montaje del código fuente para HMR
+      - .:/app
+      # Evitar sobrescribir node_modules del contenedor
+      - /app/node_modules
+    environment:
+      - NODE_ENV=development
+      - CHOKIDAR_USEPOLLING=true
+      - VITE_HMR_HOST=localhost
+      - VITE_HMR_PORT=5173
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:5173/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    stdin_open: true
+    tty: true
+
+# Producción (opcional, usar: docker compose --profile prod up --build)
+  midosis-prod:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    container_name: midosis_prod
+    ports:
+      - "8080:80"
+    profiles:
+      - prod
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

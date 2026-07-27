@@ -1,0 +1,191 @@
+import { useState, useRef } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Download, Upload, Bell, BellOff, Trash2, Info, ChevronRight } from 'lucide-react';
+import { exportarDatos, importarDatos } from '../db/database';
+import { useNotifications } from '../hooks/useNotifications';
+
+export default function Settings() {
+  const { permiso, solicitarPermiso, soportado } = useNotifications();
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [message, setMessage] = useState(null);
+  const fileRef = useRef(null);
+
+  const showMsg = (text, tipo = 'success') => {
+    setMessage({ text, tipo });
+    setTimeout(() => setMessage(null), 3000);
+  };
+
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const data = await exportarDatos();
+      const json = JSON.stringify(data, null, 2);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `midosis-backup-${new Date().toISOString().split('T')[0]}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showMsg('✅ Datos exportados correctamente');
+    } catch (err) {
+      showMsg('❌ Error al exportar: ' + err.message, 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleImport = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      if (!data.recetas || !data.version) throw new Error('Archivo inválido');
+      await importarDatos(data);
+      showMsg('✅ Datos importados correctamente. Recarga la app.');
+    } catch (err) {
+      showMsg('❌ Error al importar: ' + err.message, 'error');
+    } finally {
+      setImporting(false);
+      e.target.value = '';
+    }
+  };
+
+  const SettingRow = ({ icon: Icon, label, desc, action, danger = false }) => (
+    <motion.div
+      onClick={action}
+      whileTap={{ scale: 0.98 }}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 14,
+        padding: '16px',
+        background: 'var(--bg-card)',
+        borderRadius: 'var(--radius-md)',
+        cursor: 'pointer',
+        border: '1px solid var(--border-subtle)',
+        marginBottom: 10,
+      }}
+    >
+      <div style={{
+        width: 42, height: 42,
+        borderRadius: 13,
+        background: danger ? 'rgba(239,68,68,0.12)' : 'rgba(108,99,255,0.12)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        flexShrink: 0,
+      }}>
+        <Icon size={20} color={danger ? 'var(--color-missed)' : 'var(--color-primary-light)'} />
+      </div>
+      <div style={{ flex: 1 }}>
+        <div style={{ fontWeight: 700, fontSize: '0.95rem', color: danger ? 'var(--color-missed)' : 'var(--text-primary)' }}>{label}</div>
+        {desc && <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 2 }}>{desc}</div>}
+      </div>
+      <ChevronRight size={16} color="var(--text-muted)" />
+    </motion.div>
+  );
+
+  return (
+    <div>
+      <div style={{ marginBottom: 24 }}>
+        <h1 style={{ fontSize: '1.6rem', fontWeight: 900 }}>Ajustes ⚙️</h1>
+        <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: 2 }}>Gestiona tu app y tus datos</p>
+      </div>
+
+      {/* Toast message */}
+      <AnimatePresence>
+        {message && (
+          <motion.div
+            initial={{ opacity: 0, y: -16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -16 }}
+            style={{
+              background: message.tipo === 'error' ? 'rgba(239,68,68,0.15)' : 'rgba(34,197,94,0.15)',
+              border: `1px solid ${message.tipo === 'error' ? 'rgba(239,68,68,0.3)' : 'rgba(34,197,94,0.3)'}`,
+              borderRadius: 'var(--radius-md)',
+              padding: '12px 16px',
+              fontSize: '0.88rem',
+              fontWeight: 600,
+              marginBottom: 16,
+            }}
+          >
+            {message.text}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Notificaciones */}
+      <div style={{ marginBottom: 24 }}>
+        <p className="section-title" style={{ marginBottom: 10 }}>Notificaciones</p>
+        {!soportado ? (
+          <div style={{ padding: 16, background: 'var(--bg-card)', borderRadius: 'var(--radius-md)', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+            Tu navegador no soporta notificaciones
+          </div>
+        ) : permiso === 'granted' ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 16, background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.2)', borderRadius: 'var(--radius-md)' }}>
+            <Bell size={20} color="var(--color-taken)" />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--color-taken)' }}>Notificaciones activas</div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Recibirás alertas de tus medicamentos</div>
+            </div>
+          </div>
+        ) : permiso === 'denied' ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 16, background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 'var(--radius-md)' }}>
+            <BellOff size={20} color="var(--color-missed)" />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--color-missed)' }}>Notificaciones bloqueadas</div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Actívalas desde la configuración de tu navegador</div>
+            </div>
+          </div>
+        ) : (
+          <SettingRow
+            icon={Bell}
+            label="Activar Recordatorios"
+            desc="Recibe alertas 5 minutos antes de cada toma"
+            action={solicitarPermiso}
+          />
+        )}
+      </div>
+
+      {/* Datos */}
+      <div style={{ marginBottom: 24 }}>
+        <p className="section-title" style={{ marginBottom: 10 }}>Datos</p>
+        <SettingRow
+          icon={Download}
+          label={exporting ? 'Exportando...' : 'Exportar mis datos'}
+          desc="Descarga un backup JSON de todas tus recetas"
+          action={handleExport}
+        />
+        <input
+          type="file"
+          accept=".json"
+          ref={fileRef}
+          style={{ display: 'none' }}
+          onChange={handleImport}
+        />
+        <SettingRow
+          icon={Upload}
+          label={importing ? 'Importando...' : 'Importar datos'}
+          desc="Restaura un backup JSON. Reemplaza los datos actuales"
+          action={() => fileRef.current?.click()}
+        />
+      </div>
+
+      {/* Info */}
+      <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-lg)', padding: '20px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+          <div style={{ fontSize: 36 }}>💊</div>
+          <div>
+            <div style={{ fontWeight: 800, fontSize: '1.1rem', background: 'linear-gradient(135deg, var(--color-primary-light), var(--color-accent))', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text' }}>MiDosis</div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>v1.0.0 · PWA</div>
+          </div>
+        </div>
+        <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>
+          Todos tus datos se almacenan localmente en tu dispositivo. MiDosis no envía información a ningún servidor.
+        </p>
+      </div>
+    </div>
+  );
+}
