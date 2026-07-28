@@ -1,6 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
-// Helper seguro: Notification puede no existir en iOS Safari < 16.4
 const notifSupported = () =>
   typeof window !== 'undefined' && 'Notification' in window;
 
@@ -9,16 +8,25 @@ const getPermiso = () => {
   return Notification.permission;
 };
 
+/**
+ * Hook de notificaciones.
+ * 
+ * ARQUITECTURA:
+ * - Las notificaciones se programan desde el HILO PRINCIPAL con setInterval cada 60s.
+ * - Se usa registration.showNotification() para mostrar notificaciones reales del sistema.
+ * - Esto funciona incluso con la pestaña en segundo plano.
+ * - El SW solo maneja los clics.
+ */
 export function useNotifications() {
   const [permiso, setPermiso] = useState(getPermiso);
-  const [swRegistration, setSwRegistration] = useState(null);
+  const swRegRef = useRef(null);
 
   useEffect(() => {
-    // Registrar Service Worker
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.ready.then((reg) => setSwRegistration(reg));
+      navigator.serviceWorker.ready.then((reg) => {
+        swRegRef.current = reg;
+      });
     }
-    // Actualizar estado del permiso
     setPermiso(getPermiso());
   }, []);
 
@@ -33,76 +41,41 @@ export function useNotifications() {
     }
   }, []);
 
-  const programarNotificacion = useCallback(async ({ id, nombre, dosis, especialidad, hora }) => {
-    if (permiso !== 'granted' || !notifSupported()) return false;
+  /**
+   * Muestra una notificación real del sistema a través del SW.
+   * Funciona aunque la pestaña esté en segundo plano.
+   */
+  const mostrarNotificacionSistema = useCallback(async ({ id, title, body, icon }) => {
+    const permisoActual = getPermiso();
+    if (permisoActual !== 'granted' || !notifSupported()) return false;
 
-    // Calcular timestamp para hoy a la hora dada
-    const [h, m] = hora.split(':').map(Number);
-    const ahora = new Date();
-    const timestamp = new Date();
-    timestamp.setHours(h, m, 0, 0);
-
-    // También programar 5 minutos antes
-    const timestampAnticipado = new Date(timestamp.getTime() - 5 * 60 * 1000);
-
-    const payload = {
-      title: `💊 Hora de tu medicamento`,
-      body: `¡Hola! Te toca tomar ${nombre} ${dosis} de la receta ${especialidad}`,
-      icon: '/icons/icon-192.png',
-    };
-
-    // Enviar al SW para programar
-    if (swRegistration?.active) {
-      // Notificación exacta
-      if (timestamp > ahora) {
-        swRegistration.active.postMessage({
-          type: 'SCHEDULE_NOTIFICATION',
-          payload: { id: `${id}-${hora}`, ...payload, timestamp: timestamp.getTime() },
-        });
-      }
-      // Anticipada (5 min antes)
-      if (timestampAnticipado > ahora) {
-        swRegistration.active.postMessage({
-          type: 'SCHEDULE_NOTIFICATION',
-          payload: {
-            id: `${id}-${hora}-pre`,
-            title: `⏰ En 5 minutos`,
-            body: `Prepárate para tomar ${nombre} ${dosis}`,
-            icon: '/icons/icon-192.png',
-            timestamp: timestampAnticipado.getTime(),
-          },
-        });
-      }
-    } else {
-      // Fallback: usar setTimeout directo (solo si Notification existe)
-      const delay = timestamp - ahora;
-      if (delay > 0 && notifSupported()) {
-        setTimeout(() => {
-          try {
-            new Notification(payload.title, { body: payload.body, icon: payload.icon });
-          } catch {
-            // Silenciar en plataformas sin soporte
-          }
-        }, delay);
-      }
-    }
-    return true;
-  }, [permiso, swRegistration]);
-
-  const cancelarNotificacion = useCallback((id, hora) => {
-    if (swRegistration?.active) {
-      swRegistration.active.postMessage({
-        type: 'CANCEL_NOTIFICATION',
-        payload: { id: `${id}-${hora}` },
+    try {
+      const reg = swRegRef.current || (await navigator.serviceWorker.ready);
+      // registration.showNotification() envía al OS → aparece en el centro de notificaciones
+      await reg.showNotification(title, {
+        body,
+        icon: icon || '/icons/icon-192.png',
+        badge: '/icons/icon-96.png',
+        tag: `midosis-dose-${id}`,
+        requireInteraction: false,
+        vibrate: [200, 80, 200, 80, 200],
+        data: { url: '/', doseId: id },
+        actions: [
+          { action: 'taken', title: '✅ Ya tomé' },
+          { action: 'snooze', title: '⏰ En 10 min' },
+        ],
       });
+      return true;
+    } catch (err) {
+      console.warn('[MiDosis] Error mostrando notificación:', err);
+      return false;
     }
-  }, [swRegistration]);
+  }, []);
 
   return {
     permiso,
     solicitarPermiso,
-    programarNotificacion,
-    cancelarNotificacion,
+    mostrarNotificacionSistema,
     soportado: notifSupported(),
   };
 }

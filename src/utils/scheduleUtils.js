@@ -1,9 +1,5 @@
 /**
  * Calcula horarios de toma basándose en la frecuencia y hora de inicio
- * @param {string} horaInicio - Formato "HH:MM"
- * @param {string} frecuencia - "1xdia" | "cada8h" | "cada12h" | "personalizado"
- * @param {number} [intervaloHoras] - Solo para personalizado
- * @returns {string[]} Array de horarios "HH:MM"
  */
 export function calcularHorarios(horaInicio, frecuencia, intervaloHoras = null) {
   const [h, m] = horaInicio.split(':').map(Number);
@@ -46,9 +42,6 @@ export function calcularHorarios(horaInicio, frecuencia, intervaloHoras = null) 
   return horarios;
 }
 
-/**
- * Retorna label de frecuencia para mostrar al usuario
- */
 export function frecuenciaLabel(frecuencia, intervaloHoras) {
   switch (frecuencia) {
     case '1xdia': return '1 vez al día';
@@ -60,30 +53,114 @@ export function frecuenciaLabel(frecuencia, intervaloHoras) {
 }
 
 /**
- * Determina el estado de una dosis según la hora actual
- * @param {string} hora - "HH:MM"
- * @param {string} estadoDB - Estado guardado en DB
- * @returns {"tomado"|"proximo"|"pendiente"|"pasado"}
+ * Verifica si un medicamento está activo HOY según su tipo de duración.
  */
-export function calcularEstadoDosis(hora, estadoDB) {
+export function isMedicacionActivaHoy(med) {
+  const { duracion, diasSemana, fechaInicio, totalDias } = med;
+  if (!duracion || duracion === 'indefinido') return true;
+
+  const hoy = new Date();
+  hoy.setHours(0, 0, 0, 0);
+
+  if (duracion === 'dias' && fechaInicio && totalDias) {
+    const inicio = new Date(fechaInicio + 'T00:00:00'); // evitar desfase de TZ
+    inicio.setHours(0, 0, 0, 0);
+    const fin = new Date(inicio);
+    fin.setDate(fin.getDate() + totalDias - 1);
+    fin.setHours(23, 59, 59, 999);
+    return hoy >= inicio && hoy <= fin;
+  }
+
+  if (duracion === 'diasSemana' && Array.isArray(diasSemana)) {
+    return diasSemana.includes(hoy.getDay());
+  }
+
+  return true;
+}
+
+/**
+ * Retorna etiqueta de duración para mostrar en listas.
+ */
+export function duracionLabel(med) {
+  const { duracion, diasSemana, totalDias, fechaInicio } = med;
+  if (!duracion || duracion === 'indefinido') return null;
+
+  if (duracion === 'dias' && totalDias && fechaInicio) {
+    const inicio = new Date(fechaInicio + 'T00:00:00');
+    const fin = new Date(inicio);
+    fin.setDate(fin.getDate() + totalDias - 1);
+    const hoy = new Date();
+    hoy.setHours(0, 0, 0, 0);
+    const diasRestantes = Math.ceil((fin - hoy) / (1000 * 60 * 60 * 24));
+    if (diasRestantes < 0) return `⛔ Tratamiento terminado`;
+    if (diasRestantes === 0) return `🏁 Último día hoy`;
+    return `📅 ${diasRestantes} día${diasRestantes !== 1 ? 's' : ''} restante${diasRestantes !== 1 ? 's' : ''}`;
+  }
+
+  if (duracion === 'diasSemana' && diasSemana?.length) {
+    const nombres = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
+    return `🗓️ ${diasSemana.map(d => nombres[d]).join(' · ')}`;
+  }
+
+  return null;
+}
+
+/**
+ * Determina el estado visual de una dosis usando `now` explícito.
+ * @param {string} hora - "HH:MM"
+ * @param {string} estadoDB - estado guardado en DB
+ * @param {Date} now - momento actual (del intervalo del padre)
+ */
+export function calcularEstadoDosis(hora, estadoDB, now = new Date()) {
   if (estadoDB === 'tomado') return 'tomado';
-  
-  const ahora = new Date();
+
   const [h, m] = hora.split(':').map(Number);
-  const dosisFecha = new Date();
-  dosisFecha.setHours(h, m, 0, 0);
-  
-  const diffMs = dosisFecha - ahora;
+  const target = new Date(now);
+  target.setHours(h, m, 0, 0);
+
+  const diffMs = target - now;
   const diffMin = diffMs / 60000;
-  
-  if (diffMin <= 5 && diffMin >= -30) return 'proximo';
+
+  if (diffMin <= 30 && diffMin >= -30) return 'proximo';
   if (diffMs < -30 * 60 * 1000) return 'pasado';
   return 'pendiente';
 }
 
 /**
- * Ordena horarios cronológicamente
+ * Minutos que faltan (positivo) o que pasaron (negativo) para una hora.
+ * @param {string} hora
+ * @param {Date} now
  */
+export function minutosParaHora(hora, now = new Date()) {
+  const [h, m] = hora.split(':').map(Number);
+  const target = new Date(now);
+  target.setHours(h, m, 0, 0);
+  return Math.round((target - now) / 60000);
+}
+
+/**
+ * Texto de cuenta regresiva, determinístico basado en `now`.
+ * @param {string} hora
+ * @param {string} estadoDB
+ * @param {Date} now
+ */
+export function getCountdownText(hora, estadoDB, now = new Date()) {
+  if (estadoDB === 'tomado') return null;
+  const mins = minutosParaHora(hora, now);
+  if (mins < -30 || mins > 30) return null;
+  if (mins < 0) return `⚠️ hace ${Math.abs(mins)} min`;
+  if (mins === 0) return `⚡ ¡Ahora!`;
+  if (mins <= 5) return `⚡ ${mins} min`;
+  return `⏱ ${mins} min`;
+}
+
+export function formatHora12h(hora24) {
+  const [h, m] = hora24.split(':').map(Number);
+  const period = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 || 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${period}`;
+}
+
 export function ordenarHorarios(horarios) {
   return [...horarios].sort((a, b) => {
     const [ha, ma] = a.split(':').map(Number);
@@ -92,23 +169,9 @@ export function ordenarHorarios(horarios) {
   });
 }
 
-/**
- * Retorna si una hora ya pasó hoy
- */
-export function horaYaPaso(hora) {
-  const ahora = new Date();
+export function horaYaPaso(hora, now = new Date()) {
   const [h, m] = hora.split(':').map(Number);
-  const dosis = new Date();
-  dosis.setHours(h, m, 0, 0);
-  return dosis < ahora;
-}
-
-/**
- * Formatea hora a 12h con AM/PM
- */
-export function formatHora12h(hora24) {
-  const [h, m] = hora24.split(':').map(Number);
-  const period = h >= 12 ? 'PM' : 'AM';
-  const h12 = h % 12 || 12;
-  return `${h12}:${String(m).padStart(2, '0')} ${period}`;
+  const target = new Date(now);
+  target.setHours(h, m, 0, 0);
+  return target < now;
 }

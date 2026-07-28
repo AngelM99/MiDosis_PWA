@@ -1,17 +1,128 @@
 import { NavLink, Routes, Route, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Home, ClipboardList, Settings as SettingsIcon, Plus } from 'lucide-react';
+import { useEffect, useRef, useCallback } from 'react';
 import TodayDashboard from './pages/TodayDashboard';
 import RecipeList from './pages/RecipeList';
 import RecipeForm from './pages/RecipeForm';
 import MedicationForm from './pages/MedicationForm';
 import Settings from './pages/Settings';
+import { db } from './db/database';
+import { isMedicacionActivaHoy } from './utils/scheduleUtils';
 
 const NAV_ITEMS = [
   { to: '/', icon: Home, label: 'Hoy', exact: true },
   { to: '/recetas', icon: ClipboardList, label: 'Recetas' },
 ];
 
+// ──────────────────────────────────────────────────────────
+// Motor de notificaciones global (funciona en cualquier pantalla)
+// Usa registration.showNotification() → notificaciones reales del sistema
+// ──────────────────────────────────────────────────────────
+function useNotificationEngine() {
+  // Set de notificaciones ya enviadas en esta sesión (evitar duplicados)
+  const shown = useRef(new Set());
+  // Ref del SW registration
+  const swReg = useRef(null);
+
+  useEffect(() => {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready.then(reg => { swReg.current = reg; });
+    }
+  }, []);
+
+  const checkAndNotify = useCallback(async () => {
+    if (typeof Notification === 'undefined') return;
+    if (Notification.permission !== 'granted') return;
+    if (!swReg.current) return;
+
+    const today = new Date().toISOString().split('T')[0];
+    const ahora = new Date();
+
+    // Cargar medicamentos activos del día
+    const medicamentos = await db.medicamentos.where('activo').equals(1).toArray();
+    const medHoy = medicamentos.filter(isMedicacionActivaHoy);
+    if (medHoy.length === 0) return;
+
+    // Cargar estados de dosis de hoy
+    const logs = await db.dosisLog.where('fecha').equals(today).toArray();
+    const estadoMap = {};
+    logs.forEach(log => { estadoMap[`${log.medicamentoId}-${log.hora}`] = log.estado; });
+
+    // Cargar recetas para nombres de especialidades
+    const recetas = await db.recetas.toArray();
+    const recetaMap = Object.fromEntries(recetas.map(r => [r.id, r]));
+
+    for (const med of medHoy) {
+      for (const hora of (med.horarios || [])) {
+        const key = `${med.id}-${hora}`;
+        if (estadoMap[key] === 'tomado') continue;
+
+        const [h, m] = hora.split(':').map(Number);
+        const target = new Date(ahora);
+        target.setHours(h, m, 0, 0);
+        const diffMin = Math.round((target - ahora) / 60000);
+        const especialidad = recetaMap[med.recetaId]?.nombre || 'Receta';
+
+        // ── 5 minutos antes ──
+        if (diffMin >= 4 && diffMin <= 6) {
+          const notifId = `pre-${key}`;
+          if (!shown.current.has(notifId)) {
+            shown.current.add(notifId);
+            try {
+              await swReg.current.showNotification('⏰ En 5 minutos', {
+                body: `Prepárate: ${med.nombre} ${med.dosis} (${especialidad})`,
+                icon: '/icons/icon-192.png',
+                badge: '/icons/icon-96.png',
+                tag: `midosis-dose-pre-${key}`,
+                vibrate: [100, 50, 100],
+                data: { url: '/' },
+              });
+            } catch (e) {
+              console.warn('[MiDosis] No se pudo notificar:', e);
+            }
+          }
+        }
+
+        // ── Hora exacta (ventana de ±2 min) ──
+        if (diffMin >= -2 && diffMin <= 1) {
+          const notifId = `exact-${key}`;
+          if (!shown.current.has(notifId)) {
+            shown.current.add(notifId);
+            try {
+              await swReg.current.showNotification('💊 Hora de tu medicamento', {
+                body: `${med.nombre} ${med.dosis} · ${especialidad}`,
+                icon: '/icons/icon-192.png',
+                badge: '/icons/icon-96.png',
+                tag: `midosis-dose-exact-${key}`,
+                requireInteraction: true,   // No desaparece automáticamente
+                vibrate: [200, 80, 200, 80, 200],
+                data: { url: '/', doseId: key },
+                actions: [
+                  { action: 'taken', title: '✅ Ya tomé' },
+                  { action: 'snooze', title: '⏰ En 10 min' },
+                ],
+              });
+            } catch (e) {
+              console.warn('[MiDosis] No se pudo notificar:', e);
+            }
+          }
+        }
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    // Ejecutar inmediatamente y luego cada 60 segundos
+    checkAndNotify();
+    const interval = setInterval(checkAndNotify, 60 * 1000);
+    return () => clearInterval(interval);
+  }, [checkAndNotify]);
+}
+
+// ──────────────────────────────────────────────────────────
+// Header
+// ──────────────────────────────────────────────────────────
 function Header() {
   return (
     <header className="app-header">
@@ -43,6 +154,9 @@ function Header() {
   );
 }
 
+// ──────────────────────────────────────────────────────────
+// Bottom Navigation
+// ──────────────────────────────────────────────────────────
 function BottomNav() {
   return (
     <nav className="bottom-nav">
@@ -61,16 +175,7 @@ function BottomNav() {
               {isActive && (
                 <motion.div
                   layoutId="nav-indicator"
-                  style={{
-                    position: 'absolute',
-                    top: -1,
-                    left: '50%',
-                    transform: 'translateX(-50%)',
-                    width: 24,
-                    height: 3,
-                    borderRadius: '0 0 4px 4px',
-                    background: 'var(--color-primary)',
-                  }}
+                  style={{ position: 'absolute', top: -1, left: '50%', transform: 'translateX(-50%)', width: 24, height: 3, borderRadius: '0 0 4px 4px', background: 'var(--color-primary)' }}
                 />
               )}
             </>
@@ -98,16 +203,7 @@ function BottomNav() {
               {isActive && (
                 <motion.div
                   layoutId="nav-indicator-2"
-                  style={{
-                    position: 'absolute',
-                    top: -1,
-                    left: '50%',
-                    transform: 'translateX(-50%)',
-                    width: 24,
-                    height: 3,
-                    borderRadius: '0 0 4px 4px',
-                    background: 'var(--color-primary)',
-                  }}
+                  style={{ position: 'absolute', top: -1, left: '50%', transform: 'translateX(-50%)', width: 24, height: 3, borderRadius: '0 0 4px 4px', background: 'var(--color-primary)' }}
                 />
               )}
             </>
@@ -118,9 +214,15 @@ function BottomNav() {
   );
 }
 
+// ──────────────────────────────────────────────────────────
+// App Shell
+// ──────────────────────────────────────────────────────────
 export default function App() {
   const location = useLocation();
   const isFormPage = location.pathname.includes('/nueva') || location.pathname.includes('/medicamento');
+
+  // Motor de notificaciones activo en TODA la app
+  useNotificationEngine();
 
   return (
     <div className="app-layout">

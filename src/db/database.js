@@ -2,18 +2,20 @@ import Dexie from 'dexie';
 
 export const db = new Dexie('MiDosisDB');
 
+// v1: schema original
+// v2: agrega duracion, totalDias, diasSemana, fechaInicio a medicamentos
 db.version(1).stores({
   recetas: '++id, nombre, color, medico, especialidad, createdAt, activa',
   medicamentos: '++id, recetaId, nombre, dosis, frecuencia, horaInicio, horarios, activo, createdAt',
   dosisLog: '++id, medicamentoId, recetaId, fecha, hora, estado, timestamp',
 });
 
-// Seed de datos de ejemplo si la BD está vacía
-db.on('ready', async () => {
-  const count = await db.recetas.count();
-  if (count === 0) {
-    // Sin seed automático — el usuario crea sus recetas
-  }
+db.version(2).stores({
+  recetas: '++id, nombre, color, medico, especialidad, createdAt, activa',
+  medicamentos: '++id, recetaId, nombre, dosis, frecuencia, horaInicio, horarios, activo, createdAt, duracion, totalDias, diasSemana, fechaInicio',
+  dosisLog: '++id, medicamentoId, recetaId, fecha, hora, estado, timestamp',
+}).upgrade(() => {
+  // Migración transparente: los existentes quedan sin duración (= indefinido)
 });
 
 // Helpers para recetas
@@ -34,7 +36,6 @@ export const recetasDB = {
   },
   async delete(id) {
     await db.recetas.update(id, { activa: 0 });
-    // Desactivar medicamentos asociados
     await db.medicamentos.where('recetaId').equals(id).modify({ activo: 0 });
   },
 };
@@ -69,7 +70,7 @@ export const dosisLogDB = {
     const existing = await db.dosisLog
       .where({ medicamentoId, fecha, hora })
       .first();
-    
+
     if (existing) {
       await db.dosisLog.update(existing.id, { estado: 'tomado', timestamp: Date.now() });
       return existing.id;
@@ -107,7 +108,7 @@ export async function exportarDatos() {
     db.medicamentos.toArray(),
     db.dosisLog.toArray(),
   ]);
-  return { recetas, medicamentos, dosisLog, exportadoEn: new Date().toISOString(), version: 1 };
+  return { recetas, medicamentos, dosisLog, exportadoEn: new Date().toISOString(), version: 2 };
 }
 
 export async function importarDatos(jsonData) {

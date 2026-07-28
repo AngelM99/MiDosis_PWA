@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { ArrowLeft, Check } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { ArrowLeft, Check, Plus } from 'lucide-react';
 import { ChipSelector, FRECUENCIAS } from '../components/ChipSelector';
 import TimePicker from '../components/TimePicker';
 import { medicamentosDB, recetasDB } from '../db/database';
@@ -9,10 +9,31 @@ import { calcularHorarios, frecuenciaLabel } from '../utils/scheduleUtils';
 import { useNotifications } from '../hooks/useNotifications';
 import { useLiveQuery } from 'dexie-react-hooks';
 
+// Opciones de duración del tratamiento
+const DURACIONES = [
+  { id: 'indefinido', label: '∞ Sin límite', icon: null },
+  { id: '5', label: '5 días', icon: null },
+  { id: '7', label: '7 días', icon: null },
+  { id: '14', label: '14 días', icon: null },
+  { id: '30', label: '30 días', icon: null },
+  { id: 'diasSemana', label: 'Días específicos', icon: null },
+];
+
+// Días de la semana (JS: 0=domingo … 6=sábado)
+const DIAS_SEMANA_OPS = [
+  { id: 1, label: 'LUN' },
+  { id: 2, label: 'MAR' },
+  { id: 3, label: 'MIÉ' },
+  { id: 4, label: 'JUE' },
+  { id: 5, label: 'VIE' },
+  { id: 6, label: 'SÁB' },
+  { id: 0, label: 'DOM' },
+];
+
 export default function MedicationForm() {
   const { recetaId } = useParams();
   const navigate = useNavigate();
-  const { programarNotificacion } = useNotifications();
+  // useNotifications solo para permiso — la programación la maneja App.jsx globalmente
 
   const receta = useLiveQuery(() => recetasDB.getById(Number(recetaId)), [recetaId]);
 
@@ -22,19 +43,77 @@ export default function MedicationForm() {
   const [horaInicio, setHoraInicio] = useState(() => {
     const h = new Date().getHours();
     const m = Math.round(new Date().getMinutes() / 5) * 5 % 60;
-    return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   });
   const [intervaloHoras, setIntervaloHoras] = useState(6);
+
+  // Duración del tratamiento
+  const [duracion, setDuracion] = useState('indefinido');
+  const [diasSemana, setDiasSemanaSel] = useState([]);
+  // Fecha de inicio: el usuario puede cambiarla si ya empezó antes
+  const [fechaInicio, setFechaInicio] = useState(() => new Date().toISOString().split('T')[0]);
+
   const [guardando, setGuardando] = useState(false);
+  const [guardadoOk, setGuardadoOk] = useState(false);
 
   const horariosPrev = calcularHorarios(horaInicio, frecuencia, intervaloHoras);
   const frecLabel = frecuenciaLabel(frecuencia, intervaloHoras);
 
+  // Calcular totalDias desde el id de duración
+  const getTotalDias = () => {
+    if (duracion === 'indefinido' || duracion === 'diasSemana') return null;
+    return parseInt(duracion, 10);
+  };
+
+  // Toggle día de semana
+  const toggleDia = (diaId) => {
+    setDiasSemanaSel(prev =>
+      prev.includes(diaId) ? prev.filter(d => d !== diaId) : [...prev, diaId]
+    );
+  };
+
   const handleGuardar = async () => {
     if (!nombre.trim() || !dosis.trim()) return;
+    if (duracion === 'diasSemana' && diasSemana.length === 0) return;
     setGuardando(true);
     try {
       const horarios = calcularHorarios(horaInicio, frecuencia, intervaloHoras);
+
+      await medicamentosDB.create({
+        recetaId: Number(recetaId),
+        nombre: nombre.trim(),
+        dosis: dosis.trim(),
+        frecuencia,
+        horaInicio,
+        horarios,
+        intervaloHoras: frecuencia === 'personalizado' ? intervaloHoras : null,
+        duracion: duracion === 'indefinido' ? 'indefinido' : duracion === 'diasSemana' ? 'diasSemana' : 'dias',
+        totalDias: getTotalDias(),
+        diasSemana: duracion === 'diasSemana' ? diasSemana : null,
+        fechaInicio,  // usa la fecha seleccionada por el usuario
+      });
+      // Las notificaciones las programa el motor global en App.jsx
+
+      // Feedback visual rápido y navegar al inicio
+      setGuardadoOk(true);
+      setTimeout(() => {
+        navigate('/', { replace: false });
+      }, 800);
+    } catch (err) {
+      console.error(err);
+      setGuardando(false);
+    }
+  };
+
+  // UI: botón guardar agregar otro
+  const handleGuardarYOtro = async () => {
+    if (!nombre.trim() || !dosis.trim()) return;
+    if (duracion === 'diasSemana' && diasSemana.length === 0) return;
+    setGuardando(true);
+    try {
+      const horarios = calcularHorarios(horaInicio, frecuencia, intervaloHoras);
+      const fechaInicio = new Date().toISOString().split('T')[0];
+
       const med = await medicamentosDB.create({
         recetaId: Number(recetaId),
         nombre: nombre.trim(),
@@ -43,26 +122,53 @@ export default function MedicationForm() {
         horaInicio,
         horarios,
         intervaloHoras: frecuencia === 'personalizado' ? intervaloHoras : null,
+        duracion: duracion === 'indefinido' ? 'indefinido' : duracion === 'diasSemana' ? 'diasSemana' : 'dias',
+        totalDias: getTotalDias(),
+        diasSemana: duracion === 'diasSemana' ? diasSemana : null,
+        fechaInicio,
       });
 
-      // Programar notificaciones para cada horario
       for (const hora of horarios) {
         await programarNotificacion({
-          id: med.id,
-          nombre: med.nombre,
-          dosis: med.dosis,
-          especialidad: receta?.nombre || 'Receta',
-          hora,
+          id: med.id, nombre: med.nombre, dosis: med.dosis,
+          especialidad: receta?.nombre || 'Receta', hora,
         });
       }
 
-      navigate(`/recetas/${recetaId}/medicamento/nuevo`);
+      // Reset del form para agregar otro
+      setNombre('');
+      setDosis('');
+      setFrecuencia('1xdia');
+      setDuracion('indefinido');
+      setDiasSemanaSel([]);
     } catch (err) {
       console.error(err);
     } finally {
       setGuardando(false);
     }
   };
+
+  // Estado de éxito
+  if (guardadoOk) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, scale: 0.9 }}
+        animate={{ opacity: 1, scale: 1 }}
+        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh', textAlign: 'center', gap: 12 }}
+      >
+        <motion.div
+          initial={{ scale: 0 }}
+          animate={{ scale: 1 }}
+          transition={{ type: 'spring', damping: 12, stiffness: 300, delay: 0.1 }}
+          style={{ width: 80, height: 80, borderRadius: 24, background: 'rgba(34,197,94,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 40 }}
+        >
+          ✅
+        </motion.div>
+        <h3 style={{ fontWeight: 800, fontSize: '1.2rem' }}>¡Medicamento guardado!</h3>
+        <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Volviendo al inicio...</p>
+      </motion.div>
+    );
+  }
 
   return (
     <div>
@@ -86,7 +192,7 @@ export default function MedicationForm() {
         <label className="form-label">Nombre del medicamento</label>
         <input
           className="form-input"
-          placeholder="Ej: Metformina, Losartán..."
+          placeholder="Ej: Metformina, Losartán, Amoxicilina..."
           value={nombre}
           onChange={(e) => setNombre(e.target.value)}
           autoFocus
@@ -98,7 +204,7 @@ export default function MedicationForm() {
         <label className="form-label">Dosis</label>
         <input
           className="form-input"
-          placeholder="Ej: 500mg, 1 tableta, 10ml..."
+          placeholder="Ej: 500mg, 1 tableta, 2 cápsulas, 10ml..."
           value={dosis}
           onChange={(e) => setDosis(e.target.value)}
         />
@@ -106,64 +212,140 @@ export default function MedicationForm() {
 
       {/* Frecuencia */}
       <div className="form-group">
-        <label className="form-label">Frecuencia</label>
-        <ChipSelector
-          options={FRECUENCIAS}
-          value={frecuencia}
-          onChange={setFrecuencia}
-        />
+        <label className="form-label">¿Cada cuánto?</label>
+        <ChipSelector options={FRECUENCIAS} value={frecuencia} onChange={setFrecuencia} />
       </div>
 
       {/* Intervalo personalizado */}
-      {frecuencia === 'personalizado' && (
-        <motion.div
-          className="form-group"
-          initial={{ opacity: 0, height: 0 }}
-          animate={{ opacity: 1, height: 'auto' }}
-        >
-          <label className="form-label">Intervalo en horas</label>
-          <div style={{ display: 'flex', gap: 8 }}>
-            {[2, 3, 4, 6].map((h) => (
-              <motion.button
-                key={h}
-                className={`chip ${intervaloHoras === h ? 'selected' : ''}`}
-                onClick={() => setIntervaloHoras(h)}
-                whileTap={{ scale: 0.92 }}
-              >
-                {h}h
-              </motion.button>
-            ))}
-          </div>
-        </motion.div>
-      )}
+      <AnimatePresence>
+        {frecuencia === 'personalizado' && (
+          <motion.div
+            className="form-group"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+          >
+            <label className="form-label">Intervalo en horas</label>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {[2, 3, 4, 6].map((h) => (
+                <motion.button
+                  key={h}
+                  className={`chip ${intervaloHoras === h ? 'selected' : ''}`}
+                  onClick={() => setIntervaloHoras(h)}
+                  whileTap={{ scale: 0.92 }}
+                >
+                  {h}h
+                </motion.button>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Time Picker */}
       <div className="form-group" style={{ background: 'var(--bg-card)', borderRadius: 'var(--radius-lg)', padding: 20 }}>
         <TimePicker value={horaInicio} onChange={setHoraInicio} />
       </div>
 
+      {/* ============================================
+          DURACIÓN DEL TRATAMIENTO (nuevo)
+          ============================================ */}
+      <div className="form-group">
+        <label className="form-label">¿Cuántos días lo tomas?</label>
+        <div className="chip-group">
+          {DURACIONES.map((op) => (
+            <motion.button
+              key={op.id}
+              className={`chip ${duracion === op.id ? 'selected' : ''}`}
+              onClick={() => setDuracion(op.id)}
+              whileTap={{ scale: 0.92 }}
+            >
+              {op.label}
+            </motion.button>
+          ))}
+        </div>
+      </div>
+
+      {/* Días de la semana (si se eligió diasSemana) */}
+      <AnimatePresence>
+        {duracion === 'diasSemana' && (
+          <motion.div
+            className="form-group"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+          >
+            <label className="form-label">Selecciona los días</label>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {DIAS_SEMANA_OPS.map((dia) => (
+                <motion.button
+                  key={dia.id}
+                  className={`chip ${diasSemana.includes(dia.id) ? 'selected' : ''}`}
+                  onClick={() => toggleDia(dia.id)}
+                  whileTap={{ scale: 0.9 }}
+                  style={{ minWidth: 52, justifyContent: 'center' }}
+                >
+                  {dia.label}
+                </motion.button>
+              ))}
+            </div>
+            {diasSemana.length === 0 && (
+              <p style={{ fontSize: '0.75rem', color: 'var(--color-missed)', marginTop: 6 }}>
+                Selecciona al menos un día
+              </p>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Date picker: fecha de inicio (solo cuando el tratamiento tiene días fijos) */}
+      <AnimatePresence>
+        {['5', '7', '14', '30'].includes(duracion) && (
+          <motion.div
+            className="form-group"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+          >
+            <label className="form-label">¿Cuándo empezaste a tomarlo?</label>
+            <input
+              type="date"
+              className="form-input"
+              value={fechaInicio}
+              onChange={(e) => setFechaInicio(e.target.value)}
+              style={{ colorScheme: 'dark' }}
+            />
+            <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 6 }}>
+              Por defecto es hoy. Cambia si ya empezaste este tratamiento antes.
+            </p>
+            {fechaInicio && (
+              <div style={{ marginTop: 8, fontSize: '0.82rem', color: 'var(--text-secondary)', background: 'rgba(108,99,255,0.08)', borderRadius: 10, padding: '8px 12px', border: '1px solid rgba(108,99,255,0.2)' }}>
+                <span style={{ fontWeight: 700, color: 'var(--color-primary-light)' }}>📅 Inicio:</span>{' '}
+                {new Date(fechaInicio + 'T00:00:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}
+                <span style={{ marginLeft: 8 }}>·</span>{' '}
+                <span style={{ fontWeight: 700, color: 'var(--color-primary-light)' }}>Fin:</span>{' '}
+                {(() => {
+                  const fin = new Date(fechaInicio + 'T00:00:00');
+                  fin.setDate(fin.getDate() + parseInt(duracion, 10) - 1);
+                  return fin.toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
+                })()}
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Preview de horarios */}
       {horariosPrev.length > 0 && (
         <div className="form-group">
-          <label className="form-label">Horarios calculados</label>
+          <label className="form-label">Tus horarios de hoy</label>
           <div style={{ background: 'var(--bg-card)', borderRadius: 'var(--radius-md)', padding: '12px 16px' }}>
             <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 8 }}>
               📅 {frecLabel}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               {horariosPrev.map((h) => (
-                <span
-                  key={h}
-                  style={{
-                    background: 'var(--bg-elevated)',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: 'var(--radius-sm)',
-                    padding: '6px 12px',
-                    fontSize: '0.9rem',
-                    fontWeight: 700,
-                    color: 'var(--color-primary-light)',
-                  }}
-                >
+                <span key={h} style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-sm)', padding: '6px 12px', fontSize: '0.9rem', fontWeight: 700, color: 'var(--color-primary-light)' }}>
                   ⏰ {h}
                 </span>
               ))}
@@ -176,15 +358,26 @@ export default function MedicationForm() {
       <motion.button
         className="btn btn-primary"
         onClick={handleGuardar}
-        disabled={!nombre.trim() || !dosis.trim() || guardando}
+        disabled={!nombre.trim() || !dosis.trim() || guardando || (duracion === 'diasSemana' && diasSemana.length === 0)}
         whileTap={{ scale: 0.96 }}
-        style={{ marginBottom: 12 }}
+        style={{ marginBottom: 10 }}
       >
         <Check size={18} />
-        {guardando ? 'Guardando...' : 'Guardar Medicamento'}
+        {guardando ? 'Guardando...' : 'Guardar e ir al inicio'}
       </motion.button>
 
-      <button className="btn btn-ghost w-full" onClick={() => navigate(-1)}>
+      <motion.button
+        className="btn btn-ghost w-full"
+        onClick={handleGuardarYOtro}
+        disabled={!nombre.trim() || !dosis.trim() || guardando || (duracion === 'diasSemana' && diasSemana.length === 0)}
+        whileTap={{ scale: 0.96 }}
+        style={{ marginBottom: 10 }}
+      >
+        <Plus size={16} />
+        Guardar y agregar otro
+      </motion.button>
+
+      <button className="btn btn-ghost w-full" onClick={() => navigate(-1)} style={{ opacity: 0.6 }}>
         Cancelar
       </button>
     </div>
