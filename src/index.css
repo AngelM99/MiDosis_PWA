@@ -59,6 +59,7 @@
   /* Layout */
   --bottom-nav-h: 72px;
   --header-h: 64px;
+  --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
@@ -76,6 +77,8 @@
 html {
   height: 100%;
   scroll-behavior: smooth;
+  /* iOS: respetar el notch/Dynamic Island */
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 body {
@@ -127,6 +130,7 @@ h4 { font-size: 0.9rem; font-weight: 600; }
 .page-content {
   flex: 1;
   padding: 0 16px;
+  /* header-h ya incluye el safe-area-top via html padding */
   padding-top: calc(var(--header-h) + 16px);
   padding-bottom: calc(var(--bottom-nav-h) + var(--safe-bottom) + 16px);
   overflow-y: auto;
@@ -143,15 +147,19 @@ h4 { font-size: 0.9rem; font-weight: 600; }
   transform: translateX(-50%);
   width: 100%;
   max-width: 430px;
-  height: var(--header-h);
-  background: rgba(15, 14, 26, 0.85);
+  /* altura del header + espacio para notch/Dynamic Island */
+  height: calc(var(--header-h) + env(safe-area-inset-top, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
+  background: rgba(15, 14, 26, 0.92);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
-  align-items: center;
+  align-items: flex-end;      /* alinear al fondo para dejar espacio al notch arriba */
   justify-content: space-between;
-  padding: 0 16px;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-bottom: 12px;
   z-index: 100;
 }
 
@@ -586,6 +594,20 @@ h4 { font-size: 0.9rem; font-weight: 600; }
 }
 
 .form-input::placeholder { color: var(--text-muted); }
+
+/* Input tipo fecha: arreglo para iOS/mobile */
+input[type="date"].form-input {
+  /* Asegurar que no desborde */
+  max-width: 100%;
+  box-sizing: border-box;
+  /* Alineación interna en iOS */
+  text-align: center;
+  /* Quitar el estilo por defecto de iOS que puede desbordarse */
+  -webkit-appearance: none;
+  appearance: none;
+  color-scheme: dark;
+}
+
 
 /* ========================================
    TIME PICKER

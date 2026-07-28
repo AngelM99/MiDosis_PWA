@@ -9,6 +9,7 @@ import ProgressBar from '../components/ProgressBar';
 import InstallBanner from '../components/InstallBanner';
 import DoseAlert from '../components/DoseAlert';
 import { useNotifications } from '../hooks/useNotifications';
+import { localDateStr } from '../utils/dateUtils';
 import {
   isMedicacionActivaHoy,
   minutosParaHora,
@@ -18,12 +19,12 @@ import {
 export default function TodayDashboard() {
   const [filtroReceta, setFiltroReceta] = useState('todas');
   const [dosisEstados, setDosisEstados] = useState({});
-  // Reloj global: se actualiza cada 60s para refrescar todos los countdowns
   const [now, setNow] = useState(() => new Date());
   const [alertaActiva, setAlertaActiva] = useState(null);
   const alertasMostradas = useRef(new Set());
 
-  const today = new Date().toISOString().split('T')[0];
+  // CORREGIDO: usa fecha LOCAL del dispositivo, no UTC
+  const today = localDateStr(now);
   const { permiso, solicitarPermiso, soportado } = useNotifications();
 
   // ── Datos de la DB (reactivos con Dexie) ──
@@ -129,10 +130,13 @@ export default function TodayDashboard() {
     setAlertaActiva(null);
   }, []);
 
-  // ── Fecha de hoy ──
-  const fechaHoy = new Intl.DateTimeFormat('es-MX', {
-    weekday: 'long', day: 'numeric', month: 'long',
-  }).format(now);
+  // ── Fecha de hoy (capitaliza solo la primera letra para evitar 'De' en mayúscula) ──
+  const fechaHoy = (() => {
+    const raw = new Intl.DateTimeFormat('es-MX', {
+      weekday: 'long', day: 'numeric', month: 'long',
+    }).format(now);
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  })();
 
   // ── Próxima toma dentro de 60 minutos ──
   const proximaToma = tomasOrdenadas.find(t => {
@@ -153,7 +157,7 @@ export default function TodayDashboard() {
       {/* Fecha y saludo */}
       <div style={{ marginBottom: 16 }}>
         <h1 style={{ fontSize: '1.6rem', fontWeight: 900, marginBottom: 2 }}>Hoy 💊</h1>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', textTransform: 'capitalize' }}>
+        <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
           {fechaHoy}
         </p>
       </div>

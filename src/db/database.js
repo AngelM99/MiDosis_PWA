@@ -1,9 +1,11 @@
 import Dexie from 'dexie';
+import { localDateStr } from '../utils/dateUtils';
 
 export const db = new Dexie('MiDosisDB');
 
 // v1: schema original
 // v2: agrega duracion, totalDias, diasSemana, fechaInicio a medicamentos
+// v3: índice compuesto [medicamentoId+fecha+hora] para queries del historial
 db.version(1).stores({
   recetas: '++id, nombre, color, medico, especialidad, createdAt, activa',
   medicamentos: '++id, recetaId, nombre, dosis, frecuencia, horaInicio, horarios, activo, createdAt',
@@ -15,10 +17,19 @@ db.version(2).stores({
   medicamentos: '++id, recetaId, nombre, dosis, frecuencia, horaInicio, horarios, activo, createdAt, duracion, totalDias, diasSemana, fechaInicio',
   dosisLog: '++id, medicamentoId, recetaId, fecha, hora, estado, timestamp',
 }).upgrade(() => {
-  // Migración transparente: los existentes quedan sin duración (= indefinido)
+  // Migración transparente
 });
 
-// Helpers para recetas
+db.version(3).stores({
+  recetas: '++id, nombre, color, medico, especialidad, createdAt, activa',
+  medicamentos: '++id, recetaId, nombre, dosis, frecuencia, horaInicio, horarios, activo, createdAt, duracion, totalDias, diasSemana, fechaInicio',
+  // Índice compuesto para buscar por fecha y por medicamentoId+fecha+hora
+  dosisLog: '++id, medicamentoId, recetaId, fecha, hora, estado, timestamp, [medicamentoId+fecha+hora]',
+}).upgrade(() => {
+  // No se necesita transformar datos existentes
+});
+
+// ── Helpers para recetas ──────────────────────────────────
 export const recetasDB = {
   async getAll() {
     return db.recetas.where('activa').equals(1).toArray();
@@ -40,7 +51,7 @@ export const recetasDB = {
   },
 };
 
-// Helpers para medicamentos
+// ── Helpers para medicamentos ─────────────────────────────
 export const medicamentosDB = {
   async getByReceta(recetaId) {
     return db.medicamentos.where('recetaId').equals(recetaId).filter(m => m.activo === 1).toArray();
@@ -60,15 +71,23 @@ export const medicamentosDB = {
   },
 };
 
-// Helpers para log de dosis
+// ── Helpers para log de dosis ─────────────────────────────
 export const dosisLogDB = {
   async getByFecha(fecha) {
     return db.dosisLog.where('fecha').equals(fecha).toArray();
   },
+
+  /**
+   * Marca una dosis como tomada.
+   * USA FECHA LOCAL (no UTC) para que las tomas nocturnas
+   * se registren en el día correcto del usuario.
+   */
   async marcarTomado(medicamentoId, recetaId, hora) {
-    const fecha = new Date().toISOString().split('T')[0];
+    // ← CORREGIDO: localDateStr() en vez de .toISOString()
+    const fecha = localDateStr();
     const existing = await db.dosisLog
-      .where({ medicamentoId, fecha, hora })
+      .where('[medicamentoId+fecha+hora]')
+      .equals([medicamentoId, fecha, hora])
       .first();
 
     if (existing) {
@@ -78,37 +97,56 @@ export const dosisLogDB = {
       return db.dosisLog.add({
         medicamentoId,
         recetaId,
-        fecha,
+        fecha,      // fecha local del dispositivo
         hora,
         estado: 'tomado',
         timestamp: Date.now(),
       });
     }
   },
+
   async desmarcar(medicamentoId, hora) {
-    const fecha = new Date().toISOString().split('T')[0];
+    // ← CORREGIDO: localDateStr()
+    const fecha = localDateStr();
     const existing = await db.dosisLog
-      .where({ medicamentoId, fecha, hora })
+      .where('[medicamentoId+fecha+hora]')
+      .equals([medicamentoId, fecha, hora])
       .first();
     if (existing) {
       await db.dosisLog.update(existing.id, { estado: 'pendiente', timestamp: Date.now() });
     }
   },
+
   async getEstado(medicamentoId, hora) {
-    const fecha = new Date().toISOString().split('T')[0];
-    const log = await db.dosisLog.where({ medicamentoId, fecha, hora }).first();
+    // ← CORREGIDO: localDateStr()
+    const fecha = localDateStr();
+    const log = await db.dosisLog
+      .where('[medicamentoId+fecha+hora]')
+      .equals([medicamentoId, fecha, hora])
+      .first();
     return log?.estado || 'pendiente';
+  },
+
+  /**
+   * Obtiene el historial de los últimos N días.
+   * Útil para la vista de calendario.
+   */
+  async getHistorial(fechaDesde, fechaHasta) {
+    return db.dosisLog
+      .where('fecha')
+      .between(fechaDesde, fechaHasta, true, true)
+      .toArray();
   },
 };
 
-// Export/Import
+// ── Export / Import ───────────────────────────────────────
 export async function exportarDatos() {
   const [recetas, medicamentos, dosisLog] = await Promise.all([
     db.recetas.toArray(),
     db.medicamentos.toArray(),
     db.dosisLog.toArray(),
   ]);
-  return { recetas, medicamentos, dosisLog, exportadoEn: new Date().toISOString(), version: 2 };
+  return { recetas, medicamentos, dosisLog, exportadoEn: new Date().toISOString(), version: 3 };
 }
 
 export async function importarDatos(jsonData) {

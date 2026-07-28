@@ -1,17 +1,20 @@
 import { NavLink, Routes, Route, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Home, ClipboardList, Settings as SettingsIcon, Plus } from 'lucide-react';
+import { Home, ClipboardList, Settings as SettingsIcon, Plus, CalendarDays } from 'lucide-react';
 import { useEffect, useRef, useCallback } from 'react';
 import TodayDashboard from './pages/TodayDashboard';
 import RecipeList from './pages/RecipeList';
 import RecipeForm from './pages/RecipeForm';
 import MedicationForm from './pages/MedicationForm';
 import Settings from './pages/Settings';
+import HistorialCalendario from './pages/HistorialCalendario';
 import { db } from './db/database';
 import { isMedicacionActivaHoy } from './utils/scheduleUtils';
+import { localDateStr } from './utils/dateUtils';
 
 const NAV_ITEMS = [
-  { to: '/', icon: Home, label: 'Hoy', exact: true },
+  { to: '/', icon: Home, label: 'Hoy' },
+  { to: '/historial', icon: CalendarDays, label: 'Historial' },
   { to: '/recetas', icon: ClipboardList, label: 'Recetas' },
 ];
 
@@ -22,13 +25,12 @@ const NAV_ITEMS = [
 // ──────────────────────────────────────────────────────────
 function useNotificationEngine() {
   const swReg = useRef(null);
-  const scheduledToday = useRef(false); // evitar re-enviar en cada render
+  const scheduledForDay = useRef('');  // evitar re-enviar para el mismo día
 
   useEffect(() => {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.ready.then(reg => {
         swReg.current = reg;
-        // Escuchar mensajes del SW (mark-taken desde notificación)
         navigator.serviceWorker.addEventListener('message', handleSWMessage);
       });
     }
@@ -40,11 +42,9 @@ function useNotificationEngine() {
   const handleSWMessage = (event) => {
     const { type } = event.data || {};
     if (type === 'SCHEDULED_OK') {
-      console.log(`[MiDosis] SW programó ${event.data.count} notificación(es) para hoy ✅`);
+      console.log(`[MiDosis] SW programó ${event.data.count} notificación(es) ✅`);
     }
     if (type === 'MARK_TAKEN_FROM_NOTIF') {
-      // El SW nos pide marcar una dosis como tomada (desde el botón de la notificación)
-      // Disparar el evento personalizado para que TodayDashboard lo escuche si está montado
       window.dispatchEvent(new CustomEvent('midosis-mark-taken', { detail: event.data.doseId }));
     }
   };
@@ -56,7 +56,8 @@ function useNotificationEngine() {
     const reg = swReg.current;
     if (!reg?.active) return;
 
-    const today = new Date().toISOString().split('T')[0];
+    // CORREGIDO: usa fecha local, no UTC
+    const today = localDateStr();
     const ahora = new Date();
 
     // Leer directamente de la DB (funciona en cualquier página de la app)
@@ -171,49 +172,49 @@ function Header() {
 function BottomNav() {
   return (
     <nav className="bottom-nav">
-      {NAV_ITEMS.slice(0, 1).map(({ to, icon: Icon, label }) => (
-        <NavLink key={to} to={to} end className="nav-item" style={({ isActive }) => ({
-          color: isActive ? 'var(--color-primary-light)' : 'var(--text-muted)',
-        })}>
-          {({ isActive }) => (
-            <>
-              <motion.div animate={{ scale: isActive ? 1.1 : 1 }} transition={{ type: 'spring', damping: 15 }}>
-                <Icon size={24} />
-              </motion.div>
-              <span className="nav-item-label" style={{ color: isActive ? 'var(--color-primary-light)' : 'var(--text-muted)' }}>
-                {label}
-              </span>
-              {isActive && (
-                <motion.div layoutId="nav-indicator" style={{ position: 'absolute', top: -1, left: '50%', transform: 'translateX(-50%)', width: 24, height: 3, borderRadius: '0 0 4px 4px', background: 'var(--color-primary)' }} />
-              )}
-            </>
-          )}
-        </NavLink>
-      ))}
+      {/* Hoy */}
+      <NavLink to="/" end className="nav-item" style={({ isActive }) => ({ color: isActive ? 'var(--color-primary-light)' : 'var(--text-muted)' })}>
+        {({ isActive }) => (
+          <>
+            <motion.div animate={{ scale: isActive ? 1.1 : 1 }} transition={{ type: 'spring', damping: 15 }}>
+              <Home size={24} />
+            </motion.div>
+            <span className="nav-item-label" style={{ color: isActive ? 'var(--color-primary-light)' : 'var(--text-muted)' }}>Hoy</span>
+            {isActive && <motion.div layoutId="nav-indicator" style={{ position: 'absolute', top: -1, left: '50%', transform: 'translateX(-50%)', width: 24, height: 3, borderRadius: '0 0 4px 4px', background: 'var(--color-primary)' }} />}
+          </>
+        )}
+      </NavLink>
 
+      {/* Historial */}
+      <NavLink to="/historial" className="nav-item" style={({ isActive }) => ({ color: isActive ? 'var(--color-primary-light)' : 'var(--text-muted)' })}>
+        {({ isActive }) => (
+          <>
+            <motion.div animate={{ scale: isActive ? 1.1 : 1 }} transition={{ type: 'spring', damping: 15 }}>
+              <CalendarDays size={24} />
+            </motion.div>
+            <span className="nav-item-label" style={{ color: isActive ? 'var(--color-primary-light)' : 'var(--text-muted)' }}>Historial</span>
+            {isActive && <motion.div layoutId="nav-indicator-3" style={{ position: 'absolute', top: -1, left: '50%', transform: 'translateX(-50%)', width: 24, height: 3, borderRadius: '0 0 4px 4px', background: 'var(--color-primary)' }} />}
+          </>
+        )}
+      </NavLink>
+
+      {/* FAB: Nueva Receta */}
       <NavLink to="/recetas/nueva" className="nav-fab">
         <Plus size={26} />
       </NavLink>
 
-      {NAV_ITEMS.slice(1).map(({ to, icon: Icon, label }) => (
-        <NavLink key={to} to={to} className="nav-item" style={({ isActive }) => ({
-          color: isActive ? 'var(--color-primary-light)' : 'var(--text-muted)',
-        })}>
-          {({ isActive }) => (
-            <>
-              <motion.div animate={{ scale: isActive ? 1.1 : 1 }} transition={{ type: 'spring', damping: 15 }}>
-                <Icon size={24} />
-              </motion.div>
-              <span className="nav-item-label" style={{ color: isActive ? 'var(--color-primary-light)' : 'var(--text-muted)' }}>
-                {label}
-              </span>
-              {isActive && (
-                <motion.div layoutId="nav-indicator-2" style={{ position: 'absolute', top: -1, left: '50%', transform: 'translateX(-50%)', width: 24, height: 3, borderRadius: '0 0 4px 4px', background: 'var(--color-primary)' }} />
-              )}
-            </>
-          )}
-        </NavLink>
-      ))}
+      {/* Recetas */}
+      <NavLink to="/recetas" className="nav-item" style={({ isActive }) => ({ color: isActive ? 'var(--color-primary-light)' : 'var(--text-muted)' })}>
+        {({ isActive }) => (
+          <>
+            <motion.div animate={{ scale: isActive ? 1.1 : 1 }} transition={{ type: 'spring', damping: 15 }}>
+              <ClipboardList size={24} />
+            </motion.div>
+            <span className="nav-item-label" style={{ color: isActive ? 'var(--color-primary-light)' : 'var(--text-muted)' }}>Recetas</span>
+            {isActive && <motion.div layoutId="nav-indicator-2" style={{ position: 'absolute', top: -1, left: '50%', transform: 'translateX(-50%)', width: 24, height: 3, borderRadius: '0 0 4px 4px', background: 'var(--color-primary)' }} />}
+          </>
+        )}
+      </NavLink>
     </nav>
   );
 }
@@ -245,6 +246,7 @@ export default function App() {
               <Route path="/recetas" element={<RecipeList />} />
               <Route path="/recetas/nueva" element={<RecipeForm />} />
               <Route path="/recetas/:recetaId/medicamento/nuevo" element={<MedicationForm />} />
+              <Route path="/historial" element={<HistorialCalendario />} />
               <Route path="/ajustes" element={<Settings />} />
             </Routes>
           </motion.div>

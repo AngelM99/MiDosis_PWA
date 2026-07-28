@@ -11,12 +11,14 @@ import { useLiveQuery } from 'dexie-react-hooks';
 
 // Opciones de duración del tratamiento
 const DURACIONES = [
-  { id: 'indefinido', label: '∞ Sin límite', icon: null },
-  { id: '5', label: '5 días', icon: null },
-  { id: '7', label: '7 días', icon: null },
-  { id: '14', label: '14 días', icon: null },
-  { id: '30', label: '30 días', icon: null },
-  { id: 'diasSemana', label: 'Días específicos', icon: null },
+  { id: 'indefinido', label: '∞ Sin límite' },
+  { id: '5',          label: '5 días' },
+  { id: '7',          label: '7 días' },
+  { id: '14',         label: '14 días (2 sem)' },
+  { id: '21',         label: '3 semanas' },
+  { id: '28',         label: '4 semanas' },
+  { id: '30',         label: '30 días' },
+  { id: 'diasSemana', label: 'Días específicos' },
 ];
 
 // Días de la semana (JS: 0=domingo … 6=sábado)
@@ -52,6 +54,9 @@ export default function MedicationForm() {
   const [diasSemana, setDiasSemanaSel] = useState([]);
   // Fecha de inicio: el usuario puede cambiarla si ya empezó antes
   const [fechaInicio, setFechaInicio] = useState(() => new Date().toISOString().split('T')[0]);
+  // Fecha de fin opcional (para tratamientos con días específicos que tienen plazo)
+  const [usarFechaFin, setUsarFechaFin] = useState(false);
+  const [fechaFin, setFechaFin] = useState('');
 
   const [guardando, setGuardando] = useState(false);
   const [guardadoOk, setGuardadoOk] = useState(false);
@@ -62,7 +67,7 @@ export default function MedicationForm() {
   // Calcular totalDias desde el id de duración
   const getTotalDias = () => {
     if (duracion === 'indefinido' || duracion === 'diasSemana') return null;
-    return parseInt(duracion, 10);
+    return parseInt(duracion, 10); // 5, 7, 14, 21, 28, 30
   };
 
   // Toggle día de semana
@@ -294,13 +299,62 @@ export default function MedicationForm() {
                 Selecciona al menos un día
               </p>
             )}
+
+            {/* ── Fecha de fin opcional para días específicos ── */}
+            <div style={{ marginTop: 16 }}>
+              <div
+                onClick={() => { setUsarFechaFin(v => !v); if (usarFechaFin) setFechaFin(''); }}
+                style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', padding: '10px 0' }}
+              >
+                <div style={{
+                  width: 22, height: 22, borderRadius: 6,
+                  border: `2px solid ${usarFechaFin ? 'var(--color-primary)' : 'var(--border-medium)'}`,
+                  background: usarFechaFin ? 'var(--color-primary)' : 'transparent',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  transition: 'all 0.2s',
+                  flexShrink: 0,
+                }}>
+                  {usarFechaFin && <span style={{ color: 'white', fontSize: 13, fontWeight: 900 }}>✓</span>}
+                </div>
+                <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                  ¿Tiene fecha de fin? (ej: 4 semanas)
+                </span>
+              </div>
+
+              <AnimatePresence>
+                {usarFechaFin && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                  >
+                    <label className="form-label" style={{ marginTop: 8 }}>Último día de toma</label>
+                    <input
+                      type="date"
+                      className="form-input"
+                      value={fechaFin}
+                      min={fechaInicio}
+                      onChange={(e) => setFechaFin(e.target.value)}
+                    />
+                    {fechaFin && (
+                      <div style={{ marginTop: 8, fontSize: '0.82rem', color: 'var(--text-secondary)', background: 'rgba(108,99,255,0.08)', borderRadius: 10, padding: '8px 12px', border: '1px solid rgba(108,99,255,0.2)' }}>
+                        El tratamiento termina el{' '}
+                        <strong style={{ color: 'var(--color-primary-light)' }}>
+                          {new Date(fechaFin + 'T00:00:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}
+                        </strong>
+                      </div>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
 
       {/* Date picker: fecha de inicio (solo cuando el tratamiento tiene días fijos) */}
       <AnimatePresence>
-        {['5', '7', '14', '30'].includes(duracion) && (
+        {['5', '7', '14', '21', '28', '30'].includes(duracion) && (
           <motion.div
             className="form-group"
             initial={{ opacity: 0, height: 0 }}
@@ -313,7 +367,6 @@ export default function MedicationForm() {
               className="form-input"
               value={fechaInicio}
               onChange={(e) => setFechaInicio(e.target.value)}
-              style={{ colorScheme: 'dark' }}
             />
             <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 6 }}>
               Por defecto es hoy. Cambia si ya empezaste este tratamiento antes.
