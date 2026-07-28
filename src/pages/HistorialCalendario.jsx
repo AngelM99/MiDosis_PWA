@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronLeft, ChevronRight, CheckCircle, XCircle, Clock } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '../db/database';
+import { db, dosisLogDB } from '../db/database';
 import { localDateStr } from '../utils/dateUtils';
 import { isMedicacionActivaHoy } from '../utils/scheduleUtils';
 import { getColorHex } from '../components/ChipSelector';
@@ -163,6 +163,17 @@ export default function HistorialCalendario() {
   });
   const diaSelCapit = diaSelStr.charAt(0).toUpperCase() + diaSelStr.slice(1);
 
+  const handleToggleStatus = async (medicamentoId, recetaId, hora, estadoActual) => {
+    // No permitir cambiar estados futuros
+    if (diaSeleccionado > hoy) return;
+    
+    if (estadoActual === 'tomado') {
+      await dosisLogDB.desmarcar(medicamentoId, hora, diaSeleccionado);
+    } else {
+      await dosisLogDB.marcarTomado(medicamentoId, recetaId, hora, diaSeleccionado);
+    }
+  };
+
   return (
     <div style={{ paddingBottom: 8 }}>
       {/* Título */}
@@ -316,11 +327,14 @@ export default function HistorialCalendario() {
                     initial={{ opacity: 0, x: -12 }}
                     animate={{ opacity: 1, x: 0 }}
                     transition={{ delay: idx * 0.05 }}
+                    onClick={() => handleToggleStatus(med.id, med.recetaId, hora, estado)}
+                    whileTap={{ scale: diaSeleccionado > hoy ? 1 : 0.98 }}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       gap: 12,
                       padding: '12px 14px',
+                      cursor: diaSeleccionado > hoy ? 'default' : 'pointer',
                       background: esTomado
                         ? 'rgba(34,197,94,0.06)'
                         : esPendiente

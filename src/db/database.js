@@ -82,9 +82,8 @@ export const dosisLogDB = {
    * USA FECHA LOCAL (no UTC) para que las tomas nocturnas
    * se registren en el día correcto del usuario.
    */
-  async marcarTomado(medicamentoId, recetaId, hora) {
-    // ← CORREGIDO: localDateStr() en vez de .toISOString()
-    const fecha = localDateStr();
+  async marcarTomado(medicamentoId, recetaId, hora, fechaCustom = null) {
+    const fecha = fechaCustom || localDateStr();
     const existing = await db.dosisLog
       .where('[medicamentoId+fecha+hora]')
       .equals([medicamentoId, fecha, hora])
@@ -105,9 +104,8 @@ export const dosisLogDB = {
     }
   },
 
-  async desmarcar(medicamentoId, hora) {
-    // ← CORREGIDO: localDateStr()
-    const fecha = localDateStr();
+  async desmarcar(medicamentoId, hora, fechaCustom = null) {
+    const fecha = fechaCustom || localDateStr();
     const existing = await db.dosisLog
       .where('[medicamentoId+fecha+hora]')
       .equals([medicamentoId, fecha, hora])
@@ -117,9 +115,8 @@ export const dosisLogDB = {
     }
   },
 
-  async getEstado(medicamentoId, hora) {
-    // ← CORREGIDO: localDateStr()
-    const fecha = localDateStr();
+  async getEstado(medicamentoId, hora, fechaCustom = null) {
+    const fecha = fechaCustom || localDateStr();
     const log = await db.dosisLog
       .where('[medicamentoId+fecha+hora]')
       .equals([medicamentoId, fecha, hora])

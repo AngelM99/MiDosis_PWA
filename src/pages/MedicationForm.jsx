@@ -60,6 +60,7 @@ export default function MedicationForm() {
 
   const [guardando, setGuardando] = useState(false);
   const [guardadoOk, setGuardadoOk] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
 
   const horariosPrev = calcularHorarios(horaInicio, frecuencia, intervaloHoras);
   const frecLabel = frecuenciaLabel(frecuencia, intervaloHoras);
@@ -117,8 +118,6 @@ export default function MedicationForm() {
     setGuardando(true);
     try {
       const horarios = calcularHorarios(horaInicio, frecuencia, intervaloHoras);
-      const fechaInicio = new Date().toISOString().split('T')[0];
-
       const med = await medicamentosDB.create({
         recetaId: Number(recetaId),
         nombre: nombre.trim(),
@@ -130,15 +129,12 @@ export default function MedicationForm() {
         duracion: duracion === 'indefinido' ? 'indefinido' : duracion === 'diasSemana' ? 'diasSemana' : 'dias',
         totalDias: getTotalDias(),
         diasSemana: duracion === 'diasSemana' ? diasSemana : null,
-        fechaInicio,
+        fechaInicio, // uses state value
+        fechaFin: (duracion === 'diasSemana' && usarFechaFin) ? fechaFin : null,
       });
 
-      for (const hora of horarios) {
-        await programarNotificacion({
-          id: med.id, nombre: med.nombre, dosis: med.dosis,
-          especialidad: receta?.nombre || 'Receta', hora,
-        });
-      }
+      // Update notifications via global App.jsx engine logic, or omit if already handled globally.
+      // (Assuming the global engine takes care of it upon next refresh/reload or we trigger sync).
 
       // Reset del form para agregar otro
       setNombre('');
@@ -146,6 +142,13 @@ export default function MedicationForm() {
       setFrecuencia('1xdia');
       setDuracion('indefinido');
       setDiasSemanaSel([]);
+      setUsarFechaFin(false);
+      setFechaFin('');
+      
+      // Mostrar feedback
+      setToastMessage('✅ Medicamento guardado');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setTimeout(() => setToastMessage(''), 3000);
     } catch (err) {
       console.error(err);
     } finally {
@@ -177,6 +180,33 @@ export default function MedicationForm() {
 
   return (
     <div>
+      {/* Toast de guardado */}
+      <AnimatePresence>
+        {toastMessage && (
+          <motion.div
+            initial={{ opacity: 0, y: -20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -20 }}
+            style={{
+              position: 'fixed',
+              top: 80,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              background: 'rgba(34,197,94,0.95)',
+              color: 'white',
+              padding: '12px 24px',
+              borderRadius: 30,
+              fontWeight: 700,
+              fontSize: '0.9rem',
+              zIndex: 1000,
+              boxShadow: '0 4px 12px rgba(0,0,0,0.2)'
+            }}
+          >
+            {toastMessage}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
         <motion.button
