@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, Upload, Bell, BellOff, Trash2, Info, ChevronRight } from 'lucide-react';
+import { Download, Upload, Bell, BellOff, Trash2, Info, ChevronRight, BellRing } from 'lucide-react';
 import { exportarDatos, importarDatos } from '../db/database';
 import { useNotifications } from '../hooks/useNotifications';
 
@@ -9,11 +9,42 @@ export default function Settings() {
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState(null);
+  const [testando, setTestando] = useState(false);
   const fileRef = useRef(null);
 
   const showMsg = (text, tipo = 'success') => {
     setMessage({ text, tipo });
-    setTimeout(() => setMessage(null), 3000);
+    setTimeout(() => setMessage(null), 4000);
+  };
+
+  // ── Prueba de notificación inmediata ──
+  const handleTestNotif = async () => {
+    if (permiso !== 'granted') {
+      showMsg('❌ Primero activa los permisos de notificación', 'error');
+      return;
+    }
+    setTestando(true);
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if (!reg?.active) {
+        showMsg('❌ El Service Worker no está activo. Recarga la app.', 'error');
+        return;
+      }
+      reg.active.postMessage({
+        type: 'SHOW_NOW',
+        payload: {
+          id: `test-${Date.now()}`,
+          title: '✅ MiDosis funciona',
+          body: 'Las notificaciones están correctamente configuradas 🎉',
+          icon: '/icons/icon-192.png',
+        },
+      });
+      showMsg('📨 Notificación enviada — deberías verla en el centro de notificaciones');
+    } catch (e) {
+      showMsg('❌ Error: ' + e.message, 'error');
+    } finally {
+      setTestando(false);
+    }
   };
 
   const handleExport = async () => {
@@ -54,7 +85,7 @@ export default function Settings() {
     }
   };
 
-  const SettingRow = ({ icon: Icon, label, desc, action, danger = false }) => (
+  const SettingRow = ({ icon: Icon, label, desc, action, danger = false, accent = false }) => (
     <motion.div
       onClick={action}
       whileTap={{ scale: 0.98 }}
@@ -63,17 +94,17 @@ export default function Settings() {
         alignItems: 'center',
         gap: 14,
         padding: '16px',
-        background: 'var(--bg-card)',
+        background: accent ? 'rgba(108,99,255,0.1)' : 'var(--bg-card)',
         borderRadius: 'var(--radius-md)',
         cursor: 'pointer',
-        border: '1px solid var(--border-subtle)',
+        border: `1px solid ${accent ? 'rgba(108,99,255,0.3)' : danger ? 'rgba(239,68,68,0.2)' : 'var(--border-subtle)'}`,
         marginBottom: 10,
       }}
     >
       <div style={{
         width: 42, height: 42,
         borderRadius: 13,
-        background: danger ? 'rgba(239,68,68,0.12)' : 'rgba(108,99,255,0.12)',
+        background: danger ? 'rgba(239,68,68,0.12)' : accent ? 'rgba(108,99,255,0.18)' : 'rgba(108,99,255,0.12)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         flexShrink: 0,
       }}>
@@ -116,40 +147,105 @@ export default function Settings() {
         )}
       </AnimatePresence>
 
-      {/* Notificaciones */}
+      {/* ─── NOTIFICACIONES ─── */}
       <div style={{ marginBottom: 24 }}>
         <p className="section-title" style={{ marginBottom: 10 }}>Notificaciones</p>
+
         {!soportado ? (
-          <div style={{ padding: 16, background: 'var(--bg-card)', borderRadius: 'var(--radius-md)', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-            Tu navegador no soporta notificaciones
+          /* iOS sin PWA */
+          <div style={{ padding: 16, background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.2)', borderRadius: 'var(--radius-md)' }}>
+            <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--color-upcoming)', marginBottom: 6 }}>📱 iOS — Instala MiDosis</div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>
+              Para recibir notificaciones en iPhone/iPad:<br />
+              1. Abre MiDosis en <strong>Safari</strong><br />
+              2. Toca el ícono <strong>Compartir</strong> (cuadro con flecha ↑)<br />
+              3. Selecciona <strong>"Agregar a pantalla de inicio"</strong><br />
+              4. Abre MiDosis desde el ícono instalado<br />
+              5. Acepta los permisos de notificación
+            </div>
           </div>
         ) : permiso === 'granted' ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 16, background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.2)', borderRadius: 'var(--radius-md)' }}>
-            <Bell size={20} color="var(--color-taken)" />
-            <div>
-              <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--color-taken)' }}>Notificaciones activas</div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Recibirás alertas de tus medicamentos</div>
+          /* Permiso concedido */
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 16, background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.2)', borderRadius: 'var(--radius-md)', marginBottom: 10 }}>
+              <Bell size={20} color="var(--color-taken)" />
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--color-taken)' }}>✅ Notificaciones activas</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                  Recibirás alertas aunque estés en otra pestaña
+                </div>
+              </div>
+            </div>
+
+            {/* Botón de prueba */}
+            <motion.button
+              onClick={handleTestNotif}
+              disabled={testando}
+              whileTap={{ scale: 0.96 }}
+              style={{
+                width: '100%',
+                padding: '14px',
+                background: 'linear-gradient(135deg, rgba(108,99,255,0.15), rgba(168,85,247,0.15))',
+                border: '1px solid rgba(108,99,255,0.3)',
+                borderRadius: 'var(--radius-md)',
+                color: 'var(--color-primary-light)',
+                fontFamily: 'inherit',
+                fontWeight: 700,
+                fontSize: '0.9rem',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                marginBottom: 10,
+              }}
+            >
+              <BellRing size={18} />
+              {testando ? 'Enviando...' : '🔔 Probar notificación ahora'}
+            </motion.button>
+
+            {/* Instrucciones adicionales */}
+            <div style={{ padding: '12px 14px', background: 'rgba(255,255,255,0.04)', borderRadius: 12, fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.7 }}>
+              <strong style={{ color: 'var(--text-secondary)' }}>¿Cómo funciona?</strong><br />
+              • La notificación aparece en el centro de notificaciones del SO<br />
+              • Funciona aunque estés en otra pestaña del navegador<br />
+              • Para notificaciones con el browser cerrado se requiere un servidor push (próximamente)<br />
+              • En iOS: instala como PWA (instrucciones arriba si el permiso está bloqueado)
             </div>
           </div>
         ) : permiso === 'denied' ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 16, background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 'var(--radius-md)' }}>
-            <BellOff size={20} color="var(--color-missed)" />
-            <div>
-              <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--color-missed)' }}>Notificaciones bloqueadas</div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Actívalas desde la configuración de tu navegador</div>
+          /* Bloqueado */
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 16, background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 'var(--radius-md)', marginBottom: 12 }}>
+              <BellOff size={20} color="var(--color-missed)" />
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--color-missed)' }}>⛔ Notificaciones bloqueadas</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 2 }}>Desbloqueadas manualmente en la configuración del navegador</div>
+              </div>
+            </div>
+            <div style={{ padding: '12px 14px', background: 'rgba(255,255,255,0.04)', borderRadius: 12, fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.7 }}>
+              <strong style={{ color: 'var(--text-secondary)' }}>Cómo desbloquear en Chrome:</strong><br />
+              1. Clic en el ícono 🔒 o ⚠ en la barra de direcciones<br />
+              2. Busca "Notificaciones" y cámbialo a "Permitir"<br />
+              3. Recarga la página<br /><br />
+              <strong style={{ color: 'var(--text-secondary)' }}>En Firefox:</strong><br />
+              1. Clic en el escudo 🛡 en la barra de dirección<br />
+              2. Permisos → Notificaciones → Permitir
             </div>
           </div>
         ) : (
+          /* Sin respuesta aún */
           <SettingRow
             icon={Bell}
             label="Activar Recordatorios"
-            desc="Recibe alertas 5 minutos antes de cada toma"
+            desc="Recibe alertas incluso si estás en otra pestaña"
             action={solicitarPermiso}
+            accent
           />
         )}
       </div>
 
-      {/* Datos */}
+      {/* ─── DATOS ─── */}
       <div style={{ marginBottom: 24 }}>
         <p className="section-title" style={{ marginBottom: 10 }}>Datos</p>
         <SettingRow
@@ -158,13 +254,7 @@ export default function Settings() {
           desc="Descarga un backup JSON de todas tus recetas"
           action={handleExport}
         />
-        <input
-          type="file"
-          accept=".json"
-          ref={fileRef}
-          style={{ display: 'none' }}
-          onChange={handleImport}
-        />
+        <input type="file" accept=".json" ref={fileRef} style={{ display: 'none' }} onChange={handleImport} />
         <SettingRow
           icon={Upload}
           label={importing ? 'Importando...' : 'Importar datos'}
@@ -173,7 +263,7 @@ export default function Settings() {
         />
       </div>
 
-      {/* Info */}
+      {/* ─── INFO ─── */}
       <div style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-lg)', padding: '20px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
           <div style={{ fontSize: 36 }}>💊</div>

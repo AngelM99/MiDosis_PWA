@@ -16,108 +16,119 @@ const NAV_ITEMS = [
 ];
 
 // ──────────────────────────────────────────────────────────
-// Motor de notificaciones global (funciona en cualquier pantalla)
-// Usa registration.showNotification() → notificaciones reales del sistema
+// Motor de notificaciones — envía schedule al SW
+// El SW gestiona los setTimeout + IDB para que funcionen
+// aunque el usuario esté en otra pestaña.
 // ──────────────────────────────────────────────────────────
 function useNotificationEngine() {
-  // Set de notificaciones ya enviadas en esta sesión (evitar duplicados)
-  const shown = useRef(new Set());
-  // Ref del SW registration
   const swReg = useRef(null);
+  const scheduledToday = useRef(false); // evitar re-enviar en cada render
 
   useEffect(() => {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.ready.then(reg => { swReg.current = reg; });
+      navigator.serviceWorker.ready.then(reg => {
+        swReg.current = reg;
+        // Escuchar mensajes del SW (mark-taken desde notificación)
+        navigator.serviceWorker.addEventListener('message', handleSWMessage);
+      });
     }
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSWMessage);
+    };
   }, []);
 
-  const checkAndNotify = useCallback(async () => {
+  const handleSWMessage = (event) => {
+    const { type } = event.data || {};
+    if (type === 'SCHEDULED_OK') {
+      console.log(`[MiDosis] SW programó ${event.data.count} notificación(es) para hoy ✅`);
+    }
+    if (type === 'MARK_TAKEN_FROM_NOTIF') {
+      // El SW nos pide marcar una dosis como tomada (desde el botón de la notificación)
+      // Disparar el evento personalizado para que TodayDashboard lo escuche si está montado
+      window.dispatchEvent(new CustomEvent('midosis-mark-taken', { detail: event.data.doseId }));
+    }
+  };
+
+  const sendScheduleToSW = useCallback(async () => {
     if (typeof Notification === 'undefined') return;
     if (Notification.permission !== 'granted') return;
-    if (!swReg.current) return;
+
+    const reg = swReg.current;
+    if (!reg?.active) return;
 
     const today = new Date().toISOString().split('T')[0];
     const ahora = new Date();
 
-    // Cargar medicamentos activos del día
-    const medicamentos = await db.medicamentos.where('activo').equals(1).toArray();
+    // Leer directamente de la DB (funciona en cualquier página de la app)
+    const [medicamentos, recetas, logs] = await Promise.all([
+      db.medicamentos.where('activo').equals(1).toArray(),
+      db.recetas.toArray(),
+      db.dosisLog.where('fecha').equals(today).toArray(),
+    ]);
+
     const medHoy = medicamentos.filter(isMedicacionActivaHoy);
-    if (medHoy.length === 0) return;
-
-    // Cargar estados de dosis de hoy
-    const logs = await db.dosisLog.where('fecha').equals(today).toArray();
-    const estadoMap = {};
-    logs.forEach(log => { estadoMap[`${log.medicamentoId}-${log.hora}`] = log.estado; });
-
-    // Cargar recetas para nombres de especialidades
-    const recetas = await db.recetas.toArray();
     const recetaMap = Object.fromEntries(recetas.map(r => [r.id, r]));
+    const estadoMap = {};
+    logs.forEach(l => { estadoMap[`${l.medicamentoId}-${l.hora}`] = l.estado; });
+
+    const notifications = [];
 
     for (const med of medHoy) {
+      const especialidad = recetaMap[med.recetaId]?.nombre || 'Receta';
       for (const hora of (med.horarios || [])) {
         const key = `${med.id}-${hora}`;
         if (estadoMap[key] === 'tomado') continue;
 
         const [h, m] = hora.split(':').map(Number);
-        const target = new Date(ahora);
-        target.setHours(h, m, 0, 0);
-        const diffMin = Math.round((target - ahora) / 60000);
-        const especialidad = recetaMap[med.recetaId]?.nombre || 'Receta';
+        const ts = new Date(ahora);
+        ts.setHours(h, m, 0, 0);
+        const tsMs = ts.getTime();
+        if (tsMs <= Date.now()) continue; // ya pasó
 
-        // ── 5 minutos antes ──
-        if (diffMin >= 4 && diffMin <= 6) {
-          const notifId = `pre-${key}`;
-          if (!shown.current.has(notifId)) {
-            shown.current.add(notifId);
-            try {
-              await swReg.current.showNotification('⏰ En 5 minutos', {
-                body: `Prepárate: ${med.nombre} ${med.dosis} (${especialidad})`,
-                icon: '/icons/icon-192.png',
-                badge: '/icons/icon-96.png',
-                tag: `midosis-dose-pre-${key}`,
-                vibrate: [100, 50, 100],
-                data: { url: '/' },
-              });
-            } catch (e) {
-              console.warn('[MiDosis] No se pudo notificar:', e);
-            }
-          }
-        }
+        // Exacta
+        notifications.push({
+          id: `exact-${key}`,
+          title: '💊 Hora de tu medicamento',
+          body: `${med.nombre} ${med.dosis} · ${especialidad}`,
+          icon: '/icons/icon-192.png',
+          timestamp: tsMs,
+        });
 
-        // ── Hora exacta (ventana de ±2 min) ──
-        if (diffMin >= -2 && diffMin <= 1) {
-          const notifId = `exact-${key}`;
-          if (!shown.current.has(notifId)) {
-            shown.current.add(notifId);
-            try {
-              await swReg.current.showNotification('💊 Hora de tu medicamento', {
-                body: `${med.nombre} ${med.dosis} · ${especialidad}`,
-                icon: '/icons/icon-192.png',
-                badge: '/icons/icon-96.png',
-                tag: `midosis-dose-exact-${key}`,
-                requireInteraction: true,   // No desaparece automáticamente
-                vibrate: [200, 80, 200, 80, 200],
-                data: { url: '/', doseId: key },
-                actions: [
-                  { action: 'taken', title: '✅ Ya tomé' },
-                  { action: 'snooze', title: '⏰ En 10 min' },
-                ],
-              });
-            } catch (e) {
-              console.warn('[MiDosis] No se pudo notificar:', e);
-            }
-          }
+        // 5 min antes
+        const tsPre = tsMs - 5 * 60 * 1000;
+        if (tsPre > Date.now()) {
+          notifications.push({
+            id: `pre-${key}`,
+            title: '⏰ En 5 minutos',
+            body: `Prepárate: ${med.nombre} ${med.dosis} (${especialidad})`,
+            icon: '/icons/icon-192.png',
+            timestamp: tsPre,
+          });
         }
       }
     }
+
+    reg.active.postMessage({ type: 'SCHEDULE_ALL', payload: { notifications } });
+    scheduledToday.current = true;
   }, []);
 
+  // Enviar al SW cuando carga la app
   useEffect(() => {
-    // Ejecutar inmediatamente y luego cada 60 segundos
-    checkAndNotify();
-    const interval = setInterval(checkAndNotify, 60 * 1000);
-    return () => clearInterval(interval);
-  }, [checkAndNotify]);
+    const timer = setTimeout(sendScheduleToSW, 2000); // esperar a que el SW esté listo
+    return () => clearTimeout(timer);
+  }, [sendScheduleToSW]);
+
+  // Re-enviar cuando la pestaña recupera el foco (usuario vuelve a la app)
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        scheduledToday.current = false;
+        sendScheduleToSW();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [sendScheduleToSW]);
 }
 
 // ──────────────────────────────────────────────────────────
@@ -166,24 +177,20 @@ function BottomNav() {
         })}>
           {({ isActive }) => (
             <>
-              <motion.div animate={{ scale: isActive ? 1.1 : 1 }} transition={{ type: 'spring', damping: 15, stiffness: 300 }}>
+              <motion.div animate={{ scale: isActive ? 1.1 : 1 }} transition={{ type: 'spring', damping: 15 }}>
                 <Icon size={24} />
               </motion.div>
               <span className="nav-item-label" style={{ color: isActive ? 'var(--color-primary-light)' : 'var(--text-muted)' }}>
                 {label}
               </span>
               {isActive && (
-                <motion.div
-                  layoutId="nav-indicator"
-                  style={{ position: 'absolute', top: -1, left: '50%', transform: 'translateX(-50%)', width: 24, height: 3, borderRadius: '0 0 4px 4px', background: 'var(--color-primary)' }}
-                />
+                <motion.div layoutId="nav-indicator" style={{ position: 'absolute', top: -1, left: '50%', transform: 'translateX(-50%)', width: 24, height: 3, borderRadius: '0 0 4px 4px', background: 'var(--color-primary)' }} />
               )}
             </>
           )}
         </NavLink>
       ))}
 
-      {/* FAB: Nueva Receta */}
       <NavLink to="/recetas/nueva" className="nav-fab">
         <Plus size={26} />
       </NavLink>
@@ -194,17 +201,14 @@ function BottomNav() {
         })}>
           {({ isActive }) => (
             <>
-              <motion.div animate={{ scale: isActive ? 1.1 : 1 }} transition={{ type: 'spring', damping: 15, stiffness: 300 }}>
+              <motion.div animate={{ scale: isActive ? 1.1 : 1 }} transition={{ type: 'spring', damping: 15 }}>
                 <Icon size={24} />
               </motion.div>
               <span className="nav-item-label" style={{ color: isActive ? 'var(--color-primary-light)' : 'var(--text-muted)' }}>
                 {label}
               </span>
               {isActive && (
-                <motion.div
-                  layoutId="nav-indicator-2"
-                  style={{ position: 'absolute', top: -1, left: '50%', transform: 'translateX(-50%)', width: 24, height: 3, borderRadius: '0 0 4px 4px', background: 'var(--color-primary)' }}
-                />
+                <motion.div layoutId="nav-indicator-2" style={{ position: 'absolute', top: -1, left: '50%', transform: 'translateX(-50%)', width: 24, height: 3, borderRadius: '0 0 4px 4px', background: 'var(--color-primary)' }} />
               )}
             </>
           )}
