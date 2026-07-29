@@ -382,9 +382,9 @@ export default function MedicationForm() {
         )}
       </AnimatePresence>
 
-      {/* Date picker: fecha de inicio (solo cuando el tratamiento tiene días fijos) */}
+      {/* Date picker: fecha de inicio (solo cuando el tratamiento tiene días fijos o seleccionados) */}
       <AnimatePresence>
-        {['5', '7', '14', '21', '28', '30'].includes(duracion) && (
+        {['5', '7', '14', '21', '28', '30', 'diasSemana'].includes(duracion) && (
           <motion.div
             className="form-group"
             initial={{ opacity: 0, height: 0 }}
@@ -405,13 +405,18 @@ export default function MedicationForm() {
               <div style={{ marginTop: 8, fontSize: '0.82rem', color: 'var(--text-secondary)', background: 'rgba(108,99,255,0.08)', borderRadius: 10, padding: '8px 12px', border: '1px solid rgba(108,99,255,0.2)' }}>
                 <span style={{ fontWeight: 700, color: 'var(--color-primary-light)' }}>📅 Inicio:</span>{' '}
                 {new Date(fechaInicio + 'T00:00:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}
-                <span style={{ marginLeft: 8 }}>·</span>{' '}
-                <span style={{ fontWeight: 700, color: 'var(--color-primary-light)' }}>Fin:</span>{' '}
-                {(() => {
-                  const fin = new Date(fechaInicio + 'T00:00:00');
-                  fin.setDate(fin.getDate() + parseInt(duracion, 10) - 1);
-                  return fin.toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
-                })()}
+                
+                {duracion !== 'diasSemana' && (
+                  <>
+                    <span style={{ marginLeft: 8 }}>·</span>{' '}
+                    <span style={{ fontWeight: 700, color: 'var(--color-primary-light)' }}>Fin:</span>{' '}
+                    {(() => {
+                      const fin = new Date(fechaInicio + 'T00:00:00');
+                      fin.setDate(fin.getDate() + parseInt(duracion, 10) - 1);
+                      return fin.toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
+                    })()}
+                  </>
+                )}
               </div>
             )}
           </motion.div>
