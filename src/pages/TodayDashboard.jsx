@@ -85,7 +85,7 @@ export default function TodayDashboard() {
 
   // ── Progreso ──
   const totalTomas = tomasDia.length;
-  const tomasTomadas = Object.values(dosisEstados).filter((e) => e === 'tomado').length;
+  const tomasTomadas = tomasDia.filter((t) => dosisEstados[`${t.id}-${t.hora}`] === 'tomado').length;
 
   // ── Tabs para filtrado ──
   const tabs = [

@@ -12,15 +12,14 @@ export default function DoseAlert({ alerta, onTomado, onDismiss }) {
     <AnimatePresence>
       <motion.div
         key={alerta.key}
-        initial={{ opacity: 0, y: -60, scale: 0.9 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: -40, scale: 0.95 }}
+        initial={{ opacity: 0, y: -60, scale: 0.9, x: "-50%" }}
+        animate={{ opacity: 1, y: 0, scale: 1, x: "-50%" }}
+        exit={{ opacity: 0, y: -40, scale: 0.95, x: "-50%" }}
         transition={{ type: 'spring', damping: 20, stiffness: 300 }}
         style={{
           position: 'fixed',
-          top: 'calc(var(--header-h) + 12px)',
+          top: 'calc(var(--header-h, 60px) + 12px)',
           left: '50%',
-          transform: 'translateX(-50%)',
           width: 'calc(100% - 32px)',
           maxWidth: 398,
           zIndex: 500,
