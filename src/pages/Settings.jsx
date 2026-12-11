@@ -3,9 +3,11 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Download, Upload, Bell, BellOff, Trash2, Info, ChevronRight, BellRing } from 'lucide-react';
 import { exportarDatos, importarDatos } from '../db/database';
 import { useNotifications } from '../hooks/useNotifications';
+import { localDateStr } from '../utils/dateUtils';
 
 export default function Settings() {
-  const { permiso, solicitarPermiso, soportado } = useNotifications();
+  const { permiso, solicitarPermiso, soportado, pushEstado, activarPush, desactivarPush, probarPush } = useNotifications();
+  const [pushBusy, setPushBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState(null);
@@ -15,6 +17,43 @@ export default function Settings() {
   const showMsg = (text, tipo = 'success') => {
     setMessage({ text, tipo });
     setTimeout(() => setMessage(null), 4000);
+  };
+
+  // ── Alertas en la nube (Web Push) ──
+  const handleActivarPush = async () => {
+    setPushBusy(true);
+    try {
+      await activarPush();
+      showMsg('✅ Alertas en la nube activadas');
+    } catch (e) {
+      showMsg('❌ ' + e.message, 'error');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleProbarPush = async () => {
+    setPushBusy(true);
+    try {
+      await probarPush();
+      showMsg('📨 Enviada desde la nube — llegará en unos segundos. Prueba cerrando la app.');
+    } catch (e) {
+      showMsg('❌ ' + e.message, 'error');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDesactivarPush = async () => {
+    setPushBusy(true);
+    try {
+      await desactivarPush();
+      showMsg('Alertas en la nube desactivadas');
+    } catch (e) {
+      showMsg('❌ ' + e.message, 'error');
+    } finally {
+      setPushBusy(false);
+    }
   };
 
   // ── Prueba de notificación inmediata ──
@@ -56,7 +95,7 @@ export default function Settings() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `midosis-backup-${new Date().toISOString().split('T')[0]}.json`;
+      a.download = `midosis-backup-${localDateStr()}.json`;
       a.click();
       URL.revokeObjectURL(url);
       showMsg('✅ Datos exportados correctamente');
@@ -204,13 +243,64 @@ export default function Settings() {
               {testando ? 'Enviando...' : '🔔 Probar notificación ahora'}
             </motion.button>
 
+            {/* ── Alertas en la nube (funcionan con la app cerrada) ── */}
+            {pushEstado !== 'sin-config' && (
+              <div style={{ padding: 14, marginBottom: 10, background: pushEstado === 'activo' ? 'rgba(34,197,94,0.06)' : 'rgba(108,99,255,0.08)', border: `1px solid ${pushEstado === 'activo' ? 'rgba(34,197,94,0.2)' : 'rgba(108,99,255,0.25)'}`, borderRadius: 'var(--radius-md)' }}>
+                <div style={{ fontWeight: 700, fontSize: '0.9rem', marginBottom: 4, color: pushEstado === 'activo' ? 'var(--color-taken)' : 'var(--text-primary)' }}>
+                  {pushEstado === 'activo' ? '☁️ Alertas en la nube activas' : '☁️ Alertas con la app cerrada'}
+                </div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.6, marginBottom: 10 }}>
+                  {pushEstado === 'activo'
+                    ? 'Recibirás tus recordatorios aunque la app esté cerrada. Abre la app de vez en cuando para renovar los próximos 14 días.'
+                    : pushEstado === 'no-soportado'
+                      ? 'Para activarlas en iPhone, instala MiDosis en la pantalla de inicio (Safari → Compartir → Agregar a pantalla de inicio) y ábrela desde ahí.'
+                      : 'Activa esta opción para que los recordatorios lleguen aunque cierres la app.'}
+                </div>
+
+                {pushEstado === 'inactivo' && (
+                  <motion.button
+                    onClick={handleActivarPush}
+                    disabled={pushBusy}
+                    whileTap={{ scale: 0.96 }}
+                    style={{ width: '100%', padding: 12, background: 'var(--color-primary)', color: 'white', border: 'none', borderRadius: 12, fontFamily: 'inherit', fontWeight: 800, fontSize: '0.88rem', cursor: 'pointer' }}
+                  >
+                    {pushBusy ? 'Activando...' : 'Activar alertas en la nube'}
+                  </motion.button>
+                )}
+
+                {pushEstado === 'activo' && (
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <motion.button
+                      onClick={handleProbarPush}
+                      disabled={pushBusy}
+                      whileTap={{ scale: 0.96 }}
+                      style={{ flex: 1, padding: 12, background: 'rgba(108,99,255,0.15)', color: 'var(--color-primary-light)', border: '1px solid rgba(108,99,255,0.3)', borderRadius: 12, fontFamily: 'inherit', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer' }}
+                    >
+                      {pushBusy ? 'Enviando...' : '☁️ Probar desde la nube'}
+                    </motion.button>
+                    <motion.button
+                      onClick={handleDesactivarPush}
+                      disabled={pushBusy}
+                      whileTap={{ scale: 0.96 }}
+                      style={{ padding: '12px 14px', background: 'rgba(255,255,255,0.06)', color: 'var(--text-muted)', border: '1px solid var(--border-subtle)', borderRadius: 12, fontFamily: 'inherit', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer' }}
+                    >
+                      Desactivar
+                    </motion.button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Instrucciones adicionales */}
             <div style={{ padding: '12px 14px', background: 'rgba(255,255,255,0.04)', borderRadius: 12, fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.7 }}>
               <strong style={{ color: 'var(--text-secondary)' }}>¿Cómo funciona?</strong><br />
               • La notificación aparece en el centro de notificaciones del SO<br />
-              • Funciona aunque estés en otra pestaña del navegador<br />
-              • Para notificaciones con el browser cerrado se requiere un servidor push (próximamente)<br />
-              • En iOS: instala como PWA (instrucciones arriba si el permiso está bloqueado)
+              {pushEstado === 'activo' ? (
+                <>• Con alertas en la nube activas, recibirás tus avisos en iPhone aunque cierres la app o bloquees la pantalla<br /></>
+              ) : (
+                <>• Sin alertas en la nube, en iPhone iOS suspende la app en segundo plano y los avisos solo funcionan con la app abierta<br /></>
+              )}
+              • En iOS: instala como PWA desde Safari (Compartir → Agregar a pantalla de inicio)
             </div>
           </div>
         ) : permiso === 'denied' ? (
@@ -273,7 +363,7 @@ export default function Settings() {
           </div>
         </div>
         <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>
-          Todos tus datos se almacenan localmente en tu dispositivo. MiDosis no envía información a ningún servidor.
+          Tus recetas e historial se guardan localmente en tu dispositivo. Si activas las alertas en la nube, solo se sincronizan los horarios de recordatorio para enviarte notificaciones push.
         </p>
       </div>
     </div>

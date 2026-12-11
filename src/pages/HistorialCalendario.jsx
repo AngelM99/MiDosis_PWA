@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, CheckCircle, XCircle, Clock } from 'lucide-r
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, dosisLogDB } from '../db/database';
 import { localDateStr } from '../utils/dateUtils';
-import { isMedicacionActivaHoy } from '../utils/scheduleUtils';
+import { estaActivoEnFecha } from '../utils/scheduleUtils';
 import { getColorHex } from '../components/ChipSelector';
 
 // Días de la semana en español (empezando en lunes)
@@ -52,17 +52,8 @@ function calcularResumenDia(fecha, medicamentos, logsDelDia, recetaMap) {
   return { totalTomas, tomasTomadas };
 }
 
-function estabaActivoEnFecha(med, targetDate) {
-  if (!med.activo) return false;
-  const fechaInicio = med.fechaInicio ? new Date(med.fechaInicio + 'T00:00:00') : null;
-  if (fechaInicio && targetDate < fechaInicio) return false;
-  if (med.duracion === 'dias' && med.totalDias && fechaInicio) {
-    const fin = new Date(fechaInicio);
-    fin.setDate(fin.getDate() + med.totalDias - 1);
-    if (targetDate > fin) return false;
-  }
-  return true;
-}
+// Misma lógica que la pantalla "Hoy" y las notificaciones (incluye fechaFin y días de semana)
+const estabaActivoEnFecha = estaActivoEnFecha;
 
 function DotIndicador({ totalTomas, tomasTomadas }) {
   if (totalTomas === 0) return null;

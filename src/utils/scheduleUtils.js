@@ -1,3 +1,5 @@
+import { localDateStr } from './dateUtils';
+
 /**
  * Calcula horarios de toma basándose en la frecuencia y hora de inicio
  */
@@ -53,29 +55,63 @@ export function frecuenciaLabel(frecuencia, intervaloHoras) {
 }
 
 /**
- * Verifica si un medicamento está activo HOY según su tipo de duración.
+ * Verifica si un medicamento está activo en una fecha concreta.
+ * Fuente única de verdad para: pantalla Hoy, Historial y programación de notificaciones.
+ *
+ * Reglas:
+ *  - 'indefinido': activo desde el día (local) en que se creó.
+ *  - 'dias': desde fechaInicio durante totalDias.
+ *  - 'diasSemana': solo los días elegidos, entre fechaInicio y fechaFin (si existe).
+ *
+ * @param {object} med
+ * @param {Date} [fecha=new Date()]
  */
-export function isMedicacionActivaHoy(med) {
-  const { duracion, diasSemana, fechaInicio, totalDias } = med;
-  if (!duracion || duracion === 'indefinido') return true;
+export function estaActivoEnFecha(med, fecha = new Date()) {
+  if (!med || med.activo === 0) return false;
 
-  const hoy = new Date();
-  hoy.setHours(0, 0, 0, 0);
+  const target = new Date(fecha);
+  target.setHours(0, 0, 0, 0);
 
-  if (duracion === 'dias' && fechaInicio && totalDias) {
-    const inicio = new Date(fechaInicio + 'T00:00:00'); // evitar desfase de TZ
-    inicio.setHours(0, 0, 0, 0);
-    const fin = new Date(inicio);
-    fin.setDate(fin.getDate() + totalDias - 1);
-    fin.setHours(23, 59, 59, 999);
-    return hoy >= inicio && hoy <= fin;
+  const { duracion, diasSemana, totalDias, fechaInicio, fechaFin, createdAt } = med;
+  const esIndefinido = !duracion || duracion === 'indefinido';
+
+  // Para "indefinido" el usuario no elige fecha de inicio: usamos el día LOCAL de creación
+  // (fechaInicio podría haberse guardado en UTC y quedar un día adelantado).
+  let inicioStr = fechaInicio;
+  if (esIndefinido && createdAt) {
+    const d = new Date(createdAt);
+    if (!isNaN(d)) inicioStr = localDateStr(d);
   }
 
-  if (duracion === 'diasSemana' && Array.isArray(diasSemana)) {
-    return diasSemana.includes(hoy.getDay());
+  if (inicioStr) {
+    const inicio = new Date(inicioStr + 'T00:00:00');
+    if (target < inicio) return false;
+  }
+
+  if (fechaFin) {
+    const fin = new Date(fechaFin + 'T23:59:59');
+    if (target > fin) return false;
+  }
+
+  if (duracion === 'dias' && fechaInicio && totalDias) {
+    const fin = new Date(fechaInicio + 'T00:00:00');
+    fin.setDate(fin.getDate() + Number(totalDias) - 1);
+    fin.setHours(23, 59, 59, 999);
+    if (target > fin) return false;
+  }
+
+  if (duracion === 'diasSemana' && Array.isArray(diasSemana) && diasSemana.length > 0) {
+    if (!diasSemana.includes(target.getDay())) return false;
   }
 
   return true;
+}
+
+/**
+ * Verifica si un medicamento está activo HOY.
+ */
+export function isMedicacionActivaHoy(med) {
+  return estaActivoEnFecha(med, new Date());
 }
 
 /**

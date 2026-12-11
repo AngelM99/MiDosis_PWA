@@ -6,7 +6,7 @@ import { ChipSelector, FRECUENCIAS } from '../components/ChipSelector';
 import TimePicker from '../components/TimePicker';
 import { medicamentosDB, recetasDB } from '../db/database';
 import { calcularHorarios, frecuenciaLabel } from '../utils/scheduleUtils';
-import { useNotifications } from '../hooks/useNotifications';
+import { localDateStr } from '../utils/dateUtils';
 import { useLiveQuery } from 'dexie-react-hooks';
 
 // Opciones de duración del tratamiento
@@ -53,7 +53,7 @@ export default function MedicationForm() {
   const [duracion, setDuracion] = useState('indefinido');
   const [diasSemana, setDiasSemanaSel] = useState([]);
   // Fecha de inicio: el usuario puede cambiarla si ya empezó antes
-  const [fechaInicio, setFechaInicio] = useState(() => new Date().toISOString().split('T')[0]);
+  const [fechaInicio, setFechaInicio] = useState(() => localDateStr());
   // Fecha de fin opcional (para tratamientos con días específicos que tienen plazo)
   const [usarFechaFin, setUsarFechaFin] = useState(false);
   const [fechaFin, setFechaFin] = useState('');
@@ -78,27 +78,30 @@ export default function MedicationForm() {
     );
   };
 
+  // Construye el objeto a guardar (compartido por ambos botones)
+  const construirMedicamento = () => ({
+    recetaId: Number(recetaId),
+    nombre: nombre.trim(),
+    dosis: dosis.trim(),
+    frecuencia,
+    horaInicio,
+    horarios: calcularHorarios(horaInicio, frecuencia, intervaloHoras),
+    intervaloHoras: frecuencia === 'personalizado' ? intervaloHoras : null,
+    duracion: duracion === 'indefinido' ? 'indefinido' : duracion === 'diasSemana' ? 'diasSemana' : 'dias',
+    totalDias: getTotalDias(),
+    diasSemana: duracion === 'diasSemana' ? diasSemana : null,
+    fechaInicio,
+    fechaFin: (duracion === 'diasSemana' && usarFechaFin && fechaFin) ? fechaFin : null,
+  });
+
   const handleGuardar = async () => {
     if (!nombre.trim() || !dosis.trim()) return;
     if (duracion === 'diasSemana' && diasSemana.length === 0) return;
     setGuardando(true);
     try {
-      const horarios = calcularHorarios(horaInicio, frecuencia, intervaloHoras);
-
-      await medicamentosDB.create({
-        recetaId: Number(recetaId),
-        nombre: nombre.trim(),
-        dosis: dosis.trim(),
-        frecuencia,
-        horaInicio,
-        horarios,
-        intervaloHoras: frecuencia === 'personalizado' ? intervaloHoras : null,
-        duracion: duracion === 'indefinido' ? 'indefinido' : duracion === 'diasSemana' ? 'diasSemana' : 'dias',
-        totalDias: getTotalDias(),
-        diasSemana: duracion === 'diasSemana' ? diasSemana : null,
-        fechaInicio,  // usa la fecha seleccionada por el usuario
-      });
-      // Las notificaciones las programa el motor global en App.jsx
+      await medicamentosDB.create(construirMedicamento());
+      // Las notificaciones las reprograma el motor global de App.jsx
+      // (observa la base de datos con useLiveQuery).
 
       // Feedback visual rápido y navegar al inicio
       setGuardadoOk(true);
@@ -117,24 +120,7 @@ export default function MedicationForm() {
     if (duracion === 'diasSemana' && diasSemana.length === 0) return;
     setGuardando(true);
     try {
-      const horarios = calcularHorarios(horaInicio, frecuencia, intervaloHoras);
-      const med = await medicamentosDB.create({
-        recetaId: Number(recetaId),
-        nombre: nombre.trim(),
-        dosis: dosis.trim(),
-        frecuencia,
-        horaInicio,
-        horarios,
-        intervaloHoras: frecuencia === 'personalizado' ? intervaloHoras : null,
-        duracion: duracion === 'indefinido' ? 'indefinido' : duracion === 'diasSemana' ? 'diasSemana' : 'dias',
-        totalDias: getTotalDias(),
-        diasSemana: duracion === 'diasSemana' ? diasSemana : null,
-        fechaInicio, // uses state value
-        fechaFin: (duracion === 'diasSemana' && usarFechaFin) ? fechaFin : null,
-      });
-
-      // Update notifications via global App.jsx engine logic, or omit if already handled globally.
-      // (Assuming the global engine takes care of it upon next refresh/reload or we trigger sync).
+      await medicamentosDB.create(construirMedicamento());
 
       // Reset del form para agregar otro
       setNombre('');

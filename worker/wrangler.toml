@@ -1,0 +1,22 @@
+name = "midosis-push"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# Cron: se ejecuta cada minuto (gratis en Cloudflare)
+[triggers]
+crons = ["* * * * *"]
+
+# Base de datos D1. El database_id lo da el comando `wrangler d1 create`
+[[d1_databases]]
+binding = "DB"
+database_name = "midosis-db"
+database_id = "52ac3a5b-d969-4334-a2cc-dc92bddf4433"
+
+[vars]
+# Páginas que pueden hablar con este servidor (separadas por coma, sin "/" final)
+ALLOWED_ORIGINS = "https://mi-dosis-pwa.vercel.app,http://localhost:5173"
+# Debe ser un correo tuyo real (Apple lo exige en el formato mailto:)
+VAPID_SUBJECT = "mailto:angel993004@gmail.com"
+# Clave pública VAPID (la imprime `npm run vapid`)
+VAPID_PUBLIC_KEY = "BEba7tBNIxc0c2JfkWXw0Xohf5jmXgITTYRYARZhKj02wTuVihTjj_oVfOTJDYs8tUXQ7Ee7NDk0ExI_PywFaKE"
+# La clave PRIVADA no va aquí: se guarda como secret (wrangler secret put VAPID_PRIVATE_KEY)

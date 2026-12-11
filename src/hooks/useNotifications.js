@@ -1,4 +1,14 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import {
+  pushConfigured,
+  pushSupported,
+  pushWasEnabled,
+  setPushEnabled,
+  getPushSubscription,
+  subscribeToPush,
+  unsubscribeFromPush,
+  sendTestPush,
+} from '../utils/push';
 
 const notifSupported = () =>
   typeof window !== 'undefined' && 'Notification' in window;
@@ -9,73 +19,93 @@ const getPermiso = () => {
 };
 
 /**
- * Hook de notificaciones.
- * 
- * ARQUITECTURA:
- * - Las notificaciones se programan desde el HILO PRINCIPAL con setInterval cada 60s.
- * - Se usa registration.showNotification() para mostrar notificaciones reales del sistema.
- * - Esto funciona incluso con la pestaña en segundo plano.
- * - El SW solo maneja los clics.
+ * Hook de permisos de notificación + suscripción push en la nube.
+ *
+ * La PROGRAMACIÓN de las alertas la hace el motor global de App.jsx.
+ * Este hook gestiona el permiso, la suscripción push y avisa al motor
+ * ('midosis-resync') cuando algo cambia.
+ *
+ * pushEstado: 'sin-config' | 'no-soportado' | 'inactivo' | 'activo'
  */
 export function useNotifications() {
   const [permiso, setPermiso] = useState(getPermiso);
-  const swRegRef = useRef(null);
+  const [pushEstado, setPushEstado] = useState(() => {
+    if (!pushConfigured()) return 'sin-config';
+    if (!pushSupported()) return 'no-soportado';
+    return 'inactivo';
+  });
+
+  const refrescarPush = useCallback(async () => {
+    if (!pushConfigured()) return setPushEstado('sin-config');
+    if (!pushSupported()) return setPushEstado('no-soportado');
+    try {
+      const sub = await getPushSubscription();
+      setPushEstado(sub && pushWasEnabled() ? 'activo' : 'inactivo');
+    } catch {
+      setPushEstado('inactivo');
+    }
+  }, []);
 
   useEffect(() => {
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.ready.then((reg) => {
-        swRegRef.current = reg;
-      });
-    }
     setPermiso(getPermiso());
+    refrescarPush();
+  }, [refrescarPush]);
+
+  /**
+   * Activa las alertas en la nube. Pide permiso si hace falta
+   * (debe llamarse desde un toque del usuario, requisito de iOS).
+   */
+  const activarPush = useCallback(async () => {
+    if (!pushConfigured()) throw new Error('El servidor de notificaciones no está configurado');
+    if (!pushSupported()) {
+      throw new Error('Instala MiDosis en la pantalla de inicio para activar las alertas en la nube');
+    }
+    let perm = Notification.permission;
+    if (perm === 'default') perm = await Notification.requestPermission();
+    setPermiso(perm);
+    if (perm !== 'granted') throw new Error('Permiso de notificaciones no concedido');
+
+    const sub = await subscribeToPush();
+    if (!sub) throw new Error('No se pudo crear la suscripción push');
+    setPushEnabled(true);
+    setPushEstado('activo');
+    window.dispatchEvent(new CustomEvent('midosis-resync'));
+    return true;
   }, []);
+
+  const desactivarPush = useCallback(async () => {
+    await unsubscribeFromPush();
+    setPushEstado('inactivo');
+    window.dispatchEvent(new CustomEvent('midosis-resync'));
+  }, []);
+
+  const probarPush = useCallback(() => sendTestPush(), []);
 
   const solicitarPermiso = useCallback(async () => {
     if (!notifSupported()) return 'unsupported';
     try {
       const result = await Notification.requestPermission();
       setPermiso(result);
+      if (result === 'granted') {
+        // Si hay servidor push configurado, activarlo de una vez
+        if (pushConfigured() && pushSupported()) {
+          try { await activarPush(); } catch (e) { console.warn('[MiDosis] Push:', e.message); }
+        }
+        window.dispatchEvent(new CustomEvent('midosis-resync'));
+      }
       return result;
     } catch {
       return 'unsupported';
     }
-  }, []);
-
-  /**
-   * Muestra una notificación real del sistema a través del SW.
-   * Funciona aunque la pestaña esté en segundo plano.
-   */
-  const mostrarNotificacionSistema = useCallback(async ({ id, title, body, icon }) => {
-    const permisoActual = getPermiso();
-    if (permisoActual !== 'granted' || !notifSupported()) return false;
-
-    try {
-      const reg = swRegRef.current || (await navigator.serviceWorker.ready);
-      // registration.showNotification() envía al OS → aparece en el centro de notificaciones
-      await reg.showNotification(title, {
-        body,
-        icon: icon || '/icons/icon-192.png',
-        badge: '/icons/icon-96.png',
-        tag: `midosis-dose-${id}`,
-        requireInteraction: false,
-        vibrate: [200, 80, 200, 80, 200],
-        data: { url: '/', doseId: id },
-        actions: [
-          { action: 'taken', title: '✅ Ya tomé' },
-          { action: 'snooze', title: '⏰ En 10 min' },
-        ],
-      });
-      return true;
-    } catch (err) {
-      console.warn('[MiDosis] Error mostrando notificación:', err);
-      return false;
-    }
-  }, []);
+  }, [activarPush]);
 
   return {
     permiso,
     solicitarPermiso,
-    mostrarNotificacionSistema,
     soportado: notifSupported(),
+    pushEstado,
+    activarPush,
+    desactivarPush,
+    probarPush,
   };
 }

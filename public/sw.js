@@ -2,13 +2,16 @@
  * MiDosis Service Worker
  *
  * ARQUITECTURA DE NOTIFICACIONES:
- * 1. La app envía todas las tomas del día al SW (SCHEDULE_ALL)
- * 2. El SW las guarda en IndexedDB Y programa setTimeout para cada una
- * 3. Cuando el SW despierta recupera pendientes de IDB
- * 4. El SW puede notificar aunque la pestaña esté cerrada (mientras el browser esté abierto)
+ * A) NUBE (principal, funciona con la app cerrada):
+ *    La app sincroniza los recordatorios con un Cloudflare Worker, que cada minuto
+ *    envía un Web Push → evento 'push' de este SW → showNotification.
+ * B) LOCAL (respaldo si no hay push):
+ *    1. La app envía todas las tomas al SW (SCHEDULE_ALL)
+ *    2. El SW las guarda en IndexedDB Y programa setTimeout para cada una
+ *    3. Cuando el SW despierta recupera pendientes de IDB
  *
- * LIMITACIONES:
- * - Si el navegador está completamente cerrado: no puede notificar (requeriría servidor push)
+ * LIMITACIONES DE (B):
+ * - iOS suspende el SW en segundo plano, por eso (A) es el método fiable.
  * - iOS: solo funciona instalada en la pantalla de inicio (iOS 16.4+)
  */
 
@@ -16,7 +19,7 @@
 // ──────────────────────────────────────────────
 // CONSTANTES
 // ──────────────────────────────────────────────
-const CACHE_NAME = 'midosis-cache-v3';
+const CACHE_NAME = 'midosis-cache-v4';
 const NOTIF_TAG_PREFIX = 'midosis-dose';
 const IDB_NAME = 'MiDosisNotifDB';
 const IDB_STORE = 'pendingNotifs';
@@ -110,7 +113,7 @@ function scheduleTimeout(notif) {
   timeouts.set(notif.id, timerId);
 }
 
-async function doShowNotification({ id, title, body, icon }) {
+async function doShowNotification({ id, title, body, icon, medicamentoId, recetaId, hora, fecha }) {
   try {
     await self.registration.showNotification(title || '💊 MiDosis', {
       body: body || 'Hora de tomar tu medicamento',
@@ -120,7 +123,7 @@ async function doShowNotification({ id, title, body, icon }) {
       requireInteraction: true,            // No desaparece hasta que el usuario interactúa
       vibrate: [200, 80, 200, 80, 200],
       silent: false,
-      data: { url: '/', doseId: id },
+      data: { url: '/', doseId: id, medicamentoId, recetaId, hora, fecha },
       actions: [
         { action: 'taken', title: '✅ Ya tomé' },
         { action: 'snooze', title: '⏰ En 10 min' },
@@ -129,6 +132,46 @@ async function doShowNotification({ id, title, body, icon }) {
   } catch (e) {
     console.warn('[SW] Error mostrando notificación:', e.message);
   }
+}
+
+// Las notificaciones "En 10 min" tienen este marcador en su id
+const isSnooze = (id) => String(id).includes('-snooze-');
+
+// Marca una dosis como tomada escribiendo directo en IndexedDB (Dexie: 'MiDosisDB').
+// Se usa cuando el usuario pulsa "Ya tomé" y la app NO está abierta.
+function idbMarkTaken({ medicamentoId, recetaId, hora, fecha }) {
+  return new Promise((resolve) => {
+    if (medicamentoId == null || !hora || !fecha) return resolve(false);
+    let req;
+    try { req = indexedDB.open('MiDosisDB'); } catch { return resolve(false); }
+
+    // Si la BD aún no existe, no la creamos desde el SW
+    req.onupgradeneeded = (e) => { try { e.target.transaction.abort(); } catch {} };
+    req.onerror = () => resolve(false);
+    req.onsuccess = (e) => {
+      const db = e.target.result;
+      try {
+        if (!db.objectStoreNames.contains('dosisLog')) { db.close(); return resolve(false); }
+        const tx = db.transaction('dosisLog', 'readwrite');
+        const store = tx.objectStore('dosisLog');
+        const find = store.index('[medicamentoId+fecha+hora]').get([medicamentoId, fecha, hora]);
+        find.onsuccess = () => {
+          const existing = find.result;
+          if (existing) {
+            store.put({ ...existing, estado: 'tomado', timestamp: Date.now() });
+          } else {
+            store.add({ medicamentoId, recetaId, fecha, hora, estado: 'tomado', timestamp: Date.now() });
+          }
+        };
+        tx.oncomplete = () => { db.close(); resolve(true); };
+        tx.onerror = () => { db.close(); resolve(false); };
+        tx.onabort = () => { db.close(); resolve(false); };
+      } catch {
+        try { db.close(); } catch {}
+        resolve(false);
+      }
+    };
+  });
 }
 
 // ──────────────────────────────────────────────
@@ -158,8 +201,6 @@ async function recoverFromDB() {
 // CICLO DE VIDA DEL SW
 // ──────────────────────────────────────────────
 self.addEventListener('install', () => {
-  // Precache de assets de producción (inyectado por Vite PWA)
-  // En dev, WB_MANIFEST es vacío
   self.skipWaiting();
 });
 
@@ -175,6 +216,33 @@ self.addEventListener('activate', (event) => {
 });
 
 // ──────────────────────────────────────────────
+// PUSH DESDE LA NUBE (Cloudflare Worker → Apple/Google → este SW)
+// Despierta al SW aunque la app esté cerrada. En iOS SIEMPRE hay que
+// mostrar una notificación al recibir un push (si no, iOS revoca el permiso).
+// ──────────────────────────────────────────────
+self.addEventListener('push', (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (e) {
+    payload = { body: event.data ? event.data.text() : '' };
+  }
+  const d = payload.d || {};
+  event.waitUntil(
+    doShowNotification({
+      id: payload.tag || `push-${Date.now()}`,
+      title: payload.title,
+      body: payload.body,
+      icon: payload.icon,
+      medicamentoId: d.medicamentoId,
+      recetaId: d.recetaId,
+      hora: d.hora,
+      fecha: d.fecha,
+    })
+  );
+});
+
+// ──────────────────────────────────────────────
 // MENSAJES DESDE LA APP
 // ──────────────────────────────────────────────
 self.addEventListener('message', (event) => {
@@ -183,10 +251,14 @@ self.addEventListener('message', (event) => {
   // ── Programar TODAS las notificaciones del día ──
   if (type === 'SCHEDULE_ALL') {
     event.waitUntil((async () => {
-      // Limpiar anteriores
-      timeouts.forEach(t => clearTimeout(t));
-      timeouts.clear();
-      await idbClear();
+      // Limpiar anteriores, PERO conservar los "En 10 min" (snooze) pendientes
+      timeouts.forEach((t, id) => {
+        if (!isSnooze(id)) { clearTimeout(t); timeouts.delete(id); }
+      });
+      const guardadas = await idbGetAll();
+      for (const n of guardadas) {
+        if (!isSnooze(n.id)) await idbRemove(n.id);
+      }
 
       const notifications = payload?.notifications || [];
       let count = 0;
@@ -231,9 +303,11 @@ self.addEventListener('message', (event) => {
 // ──────────────────────────────────────────────
 self.addEventListener('notificationclick', (event) => {
   const { action, notification } = event;
-  const doseId = notification.data?.doseId;
+  const data = notification.data || {};
+  const doseId = data.doseId;
   notification.close();
 
+  // ── "En 10 min": reprogramar el mismo aviso ──
   if (action === 'snooze') {
     const snoozeNotif = {
       id: `${doseId}-snooze-${Date.now()}`,
@@ -241,6 +315,10 @@ self.addEventListener('notificationclick', (event) => {
       body: notification.body,
       icon: notification.icon || '/icons/icon-192.png',
       timestamp: Date.now() + 10 * 60 * 1000,
+      medicamentoId: data.medicamentoId,
+      recetaId: data.recetaId,
+      hora: data.hora,
+      fecha: data.fecha,
     };
     event.waitUntil((async () => {
       await idbSave(snoozeNotif);
@@ -249,12 +327,31 @@ self.addEventListener('notificationclick', (event) => {
     return;
   }
 
+  // ── "Ya tomé": guardar sin abrir la app ──
+  if (action === 'taken') {
+    event.waitUntil((async () => {
+      const clientList = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+      if (clientList.length > 0) {
+        // App abierta: que ella guarde (así Dexie refresca la UI al instante)
+        clientList.forEach((c) => c.postMessage({
+          type: 'MARK_TAKEN_FROM_NOTIF',
+          medicamentoId: data.medicamentoId,
+          recetaId: data.recetaId,
+          hora: data.hora,
+          fecha: data.fecha,
+        }));
+      } else {
+        // App cerrada: escribir directo en IndexedDB
+        await idbMarkTaken(data);
+      }
+    })());
+    return;
+  }
+
+  // ── Click normal: abrir / enfocar la app ──
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if (action === 'taken' && doseId) {
-          client.postMessage({ type: 'MARK_TAKEN_FROM_NOTIF', doseId });
-        }
         if ('focus' in client) return client.focus();
       }
       if (clients.openWindow) return clients.openWindow('/');
@@ -263,18 +360,37 @@ self.addEventListener('notificationclick', (event) => {
 });
 
 // ──────────────────────────────────────────────
-// FETCH (Cache-first para assets estáticos)
+// FETCH
+//  - Navegación (index.html): network-first → siempre ves la última versión desplegada
+//  - Resto de assets: cache-first con actualización en segundo plano
 // ──────────────────────────────────────────────
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   if (!event.request.url.startsWith('http')) return;
+
+  // Network-first para el documento HTML
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(event.request).then((c) => c || caches.match('/')))
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(event.request).then((cached) => {
       const networkFetch = fetch(event.request)
         .then((response) => {
           if (response && response.ok) {
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, response.clone()));
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
           }
           return response;
         })
@@ -283,3 +399,4 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+

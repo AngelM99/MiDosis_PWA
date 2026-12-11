@@ -8,8 +8,13 @@ import RecipeForm from './pages/RecipeForm';
 import MedicationForm from './pages/MedicationForm';
 import Settings from './pages/Settings';
 import HistorialCalendario from './pages/HistorialCalendario';
-import { db } from './db/database';
-import { isMedicacionActivaHoy } from './utils/scheduleUtils';
+import { db, dosisLogDB } from './db/database';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { estaActivoEnFecha } from './utils/scheduleUtils';
+import { pushConfigured, pushSupported, pushWasEnabled, subscribeToPush, syncReminders } from './utils/push';
+
+// Días hacia adelante que se envían al servidor push (se renuevan cada vez que abres la app)
+const PUSH_DAYS = 14;
 import { localDateStr } from './utils/dateUtils';
 
 const NAV_ITEMS = [
@@ -19,116 +24,187 @@ const NAV_ITEMS = [
 ];
 
 // ──────────────────────────────────────────────────────────
-// Motor de notificaciones — envía schedule al SW
-// El SW gestiona los setTimeout + IDB para que funcionen
-// aunque el usuario esté en otra pestaña.
+// Motor de notificaciones — envía el schedule al SW
+//
+// - Se re-sincroniza automáticamente cuando cambian los medicamentos
+//   o las tomas de hoy (useLiveQuery), al volver a la app, y al
+//   conceder el permiso ('midosis-resync').
+// - NUBE: envía los próximos 14 días de recordatorios al Worker de Cloudflare,
+//   que los dispara por Web Push aunque la app esté cerrada (clave en iPhone).
+// - LOCAL (respaldo): si la nube no está activa, programa en el Service Worker
+//   (en iOS el SW se suspende en segundo plano, así que solo es fiable con la app abierta).
+// - Recibe del SW el "✅ Ya tomé" de la notificación y lo guarda en la DB.
 // ──────────────────────────────────────────────────────────
 function useNotificationEngine() {
   const swReg = useRef(null);
-  const scheduledForDay = useRef('');  // evitar re-enviar para el mismo día
 
-  useEffect(() => {
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.ready.then(reg => {
-        swReg.current = reg;
-        navigator.serviceWorker.addEventListener('message', handleSWMessage);
-      });
-    }
-    return () => {
-      navigator.serviceWorker.removeEventListener('message', handleSWMessage);
-    };
+  // Firma de los datos relevantes: cambia cuando hay que reprogramar
+  const signature = useLiveQuery(async () => {
+    const today = localDateStr();
+    const [meds, logs] = await Promise.all([
+      db.medicamentos.where('activo').equals(1).toArray(),
+      db.dosisLog.where('fecha').equals(today).toArray(),
+    ]);
+    return JSON.stringify([
+      meds.map(m => [m.id, m.nombre, m.dosis, m.horarios, m.duracion, m.fechaInicio, m.fechaFin, m.totalDias, m.diasSemana]),
+      logs.map(l => [l.medicamentoId, l.hora, l.estado]),
+    ]);
   }, []);
 
-  const handleSWMessage = (event) => {
-    const { type } = event.data || {};
-    if (type === 'SCHEDULED_OK') {
-      console.log(`[MiDosis] SW programó ${event.data.count} notificación(es) ✅`);
+  const getRegistration = useCallback(async () => {
+    if (swReg.current) return swReg.current;
+    if (!('serviceWorker' in navigator)) return null;
+    swReg.current = await navigator.serviceWorker.ready;
+    return swReg.current;
+  }, []);
+
+  // Construye la lista de recordatorios de los próximos `dias` días
+  // (exacto + aviso 5 min antes), saltando lo ya tomado hoy.
+  const buildReminders = useCallback(async (dias) => {
+    const ahora = new Date();
+    const hoyStr = localDateStr(ahora);
+
+    const [medicamentos, recetas, logsHoy] = await Promise.all([
+      db.medicamentos.where('activo').equals(1).toArray(),
+      db.recetas.toArray(),
+      db.dosisLog.where('fecha').equals(hoyStr).toArray(),
+    ]);
+
+    const recetaMap = Object.fromEntries(recetas.map(r => [r.id, r]));
+    const tomadas = new Set(
+      logsHoy.filter(l => l.estado === 'tomado').map(l => `${l.medicamentoId}-${l.hora}`)
+    );
+
+    const lista = [];
+
+    for (let offset = 0; offset < dias; offset++) {
+      const dia = new Date(ahora);
+      dia.setDate(dia.getDate() + offset);
+      const fecha = localDateStr(dia);
+
+      for (const med of medicamentos) {
+        if (!estaActivoEnFecha(med, dia)) continue;
+        const especialidad = recetaMap[med.recetaId]?.nombre || 'Receta';
+
+        for (const hora of (med.horarios || [])) {
+          const key = `${med.id}-${hora}`;
+          if (offset === 0 && tomadas.has(key)) continue;
+
+          const [h, m] = hora.split(':').map(Number);
+          const ts = new Date(dia);
+          ts.setHours(h, m, 0, 0);
+          const tsMs = ts.getTime();
+          if (tsMs <= Date.now()) continue; // ya pasó
+
+          const doseData = { medicamentoId: med.id, recetaId: med.recetaId, hora, fecha };
+
+          // Exacta
+          lista.push({
+            id: `exact-${fecha}-${key}`,
+            title: '💊 Hora de tu medicamento',
+            body: `${med.nombre} ${med.dosis} · ${especialidad}`,
+            icon: '/icons/icon-192.png',
+            timestamp: tsMs,
+            ...doseData,
+          });
+
+          // 5 min antes
+          const tsPre = tsMs - 5 * 60 * 1000;
+          if (tsPre > Date.now()) {
+            lista.push({
+              id: `pre-${fecha}-${key}`,
+              title: '⏰ En 5 minutos',
+              body: `Prepárate: ${med.nombre} ${med.dosis} (${especialidad})`,
+              icon: '/icons/icon-192.png',
+              timestamp: tsPre,
+              ...doseData,
+            });
+          }
+        }
+      }
     }
-    if (type === 'MARK_TAKEN_FROM_NOTIF') {
-      window.dispatchEvent(new CustomEvent('midosis-mark-taken', { detail: event.data.doseId }));
-    }
-  };
+
+    return lista;
+  }, []);
 
   const sendScheduleToSW = useCallback(async () => {
     if (typeof Notification === 'undefined') return;
     if (Notification.permission !== 'granted') return;
 
-    const reg = swReg.current;
-    if (!reg?.active) return;
+    const lista = await buildReminders(PUSH_DAYS);
 
-    // CORREGIDO: usa fecha local, no UTC
-    const today = localDateStr();
-    const ahora = new Date();
-
-    // Leer directamente de la DB (funciona en cualquier página de la app)
-    const [medicamentos, recetas, logs] = await Promise.all([
-      db.medicamentos.where('activo').equals(1).toArray(),
-      db.recetas.toArray(),
-      db.dosisLog.where('fecha').equals(today).toArray(),
-    ]);
-
-    const medHoy = medicamentos.filter(isMedicacionActivaHoy);
-    const recetaMap = Object.fromEntries(recetas.map(r => [r.id, r]));
-    const estadoMap = {};
-    logs.forEach(l => { estadoMap[`${l.medicamentoId}-${l.hora}`] = l.estado; });
-
-    const notifications = [];
-
-    for (const med of medHoy) {
-      const especialidad = recetaMap[med.recetaId]?.nombre || 'Receta';
-      for (const hora of (med.horarios || [])) {
-        const key = `${med.id}-${hora}`;
-        if (estadoMap[key] === 'tomado') continue;
-
-        const [h, m] = hora.split(':').map(Number);
-        const ts = new Date(ahora);
-        ts.setHours(h, m, 0, 0);
-        const tsMs = ts.getTime();
-        if (tsMs <= Date.now()) continue; // ya pasó
-
-        // Exacta
-        notifications.push({
-          id: `exact-${key}`,
-          title: '💊 Hora de tu medicamento',
-          body: `${med.nombre} ${med.dosis} · ${especialidad}`,
-          icon: '/icons/icon-192.png',
-          timestamp: tsMs,
-        });
-
-        // 5 min antes
-        const tsPre = tsMs - 5 * 60 * 1000;
-        if (tsPre > Date.now()) {
-          notifications.push({
-            id: `pre-${key}`,
-            title: '⏰ En 5 minutos',
-            body: `Prepárate: ${med.nombre} ${med.dosis} (${especialidad})`,
-            icon: '/icons/icon-192.png',
-            timestamp: tsPre,
-          });
+    // 1) NUBE: sincronizar con el servidor push (funciona con la app cerrada)
+    let nubeOk = false;
+    if (pushConfigured() && pushSupported() && pushWasEnabled()) {
+      try {
+        const sub = await subscribeToPush(); // reutiliza la existente o recrea si el SO la invalidó
+        if (sub) {
+          nubeOk = await syncReminders(
+            lista.map(n => ({
+              t: n.timestamp,
+              title: n.title,
+              body: n.body,
+              tag: n.id,
+              d: { medicamentoId: n.medicamentoId, recetaId: n.recetaId, hora: n.hora, fecha: n.fecha },
+            }))
+          );
         }
+      } catch (e) {
+        console.warn('[MiDosis] Push en la nube no disponible:', e);
       }
     }
 
-    reg.active.postMessage({ type: 'SCHEDULE_ALL', payload: { notifications } });
-    scheduledToday.current = true;
-  }, []);
+    // 2) LOCAL: respaldo. Si la nube ya se encarga, se vacía para no duplicar avisos.
+    const reg = await getRegistration();
+    if (!reg?.active) return;
+    reg.active.postMessage({
+      type: 'SCHEDULE_ALL',
+      payload: { notifications: nubeOk ? [] : lista },
+    });
+  }, [buildReminders, getRegistration]);
 
-  // Enviar al SW cuando carga la app
+  // Mensajes que vienen del Service Worker
   useEffect(() => {
-    const timer = setTimeout(sendScheduleToSW, 2000); // esperar a que el SW esté listo
-    return () => clearTimeout(timer);
-  }, [sendScheduleToSW]);
+    if (!('serviceWorker' in navigator)) return;
 
-  // Re-enviar cuando la pestaña recupera el foco (usuario vuelve a la app)
-  useEffect(() => {
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        scheduledToday.current = false;
-        sendScheduleToSW();
+    const onMessage = async (event) => {
+      const data = event.data || {};
+      if (data.type === 'SCHEDULED_OK') {
+        console.log(`[MiDosis] SW programó ${data.count} notificación(es) ✅`);
+      }
+      if (data.type === 'MARK_TAKEN_FROM_NOTIF') {
+        const { medicamentoId, recetaId, hora, fecha } = data;
+        if (medicamentoId != null && hora) {
+          await dosisLogDB.marcarTomado(medicamentoId, recetaId, hora, fecha || null);
+        }
       }
     };
+
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    navigator.serviceWorker.ready.then(reg => { swReg.current = reg; });
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, []);
+
+  // Reprogramar cuando cambian los datos (con pequeño debounce)
+  useEffect(() => {
+    if (signature === undefined) return;
+    const timer = setTimeout(sendScheduleToSW, 500);
+    return () => clearTimeout(timer);
+  }, [signature, sendScheduleToSW]);
+
+  // Reprogramar al volver a la app, y cuando se concede el permiso
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') sendScheduleToSW();
+    };
+    const handleResync = () => sendScheduleToSW();
+
     document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('midosis-resync', handleResync);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('midosis-resync', handleResync);
+    };
   }, [sendScheduleToSW]);
 }
 
