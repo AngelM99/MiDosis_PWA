@@ -101,15 +101,15 @@ function cleanReminders(list, now) {
 
 function vapid(env) {
   return {
-    subject: env.VAPID_SUBJECT,
-    publicKey: env.VAPID_PUBLIC_KEY,
-    privateKey: env.VAPID_PRIVATE_KEY,
+    subject: (env.VAPID_SUBJECT || '').trim(),
+    publicKey: (env.VAPID_PUBLIC_KEY || '').trim(),
+    privateKey: (env.VAPID_PRIVATE_KEY || '').trim(),
   };
 }
 
 /**
  * Envía una notificación push.
- * @returns {Promise<{ok:boolean, status:number, gone:boolean}>}
+ * @returns {Promise<{ok:boolean, status:number, gone:boolean, detail?:string}>}
  */
 async function sendPush(env, subscription, message) {
   const sub = {
@@ -123,23 +123,31 @@ async function sendPush(env, subscription, message) {
     vapid(env),
   );
   const res = await fetch(sub.endpoint, payload);
+  let detail = '';
+  if (!res.ok) {
+    try { detail = (await res.text()).slice(0, 200); } catch {}
+  }
   // 404 / 410 = el dispositivo ya no existe (app desinstalada o permiso revocado)
-  return { ok: res.ok, status: res.status, gone: res.status === 404 || res.status === 410 };
+  return { ok: res.ok, status: res.status, gone: res.status === 404 || res.status === 410, detail };
 }
 
 async function sendWithRetry(env, subscription, message) {
+  let lastError = '';
   try {
     const first = await sendPush(env, subscription, message);
     if (first.ok || first.gone || (first.status < 500 && first.status !== 429)) return first;
+    lastError = first.detail || `HTTP ${first.status}`;
   } catch (e) {
-    console.warn('push error (1er intento):', e.message);
+    lastError = e?.message || String(e);
+    console.warn('push error (1er intento):', lastError);
   }
   await new Promise((r) => setTimeout(r, 1500));
   try {
     return await sendPush(env, subscription, message);
   } catch (e) {
-    console.warn('push error (2º intento):', e.message);
-    return { ok: false, status: 0, gone: false };
+    lastError = e?.message || String(e);
+    console.warn('push error (2º intento):', lastError);
+    return { ok: false, status: 0, gone: false, detail: lastError };
   }
 }
 
@@ -181,7 +189,10 @@ async function handleTest(body, env) {
     },
   );
   if (!r.ok) {
-    return { status: 502, data: { error: `El servicio push respondió ${r.status || 'sin respuesta'}` } };
+    const msg = r.status
+      ? `El servicio push respondió ${r.status}${r.detail ? ` (${r.detail})` : ''}`
+      : `Error enviando push: ${r.detail || 'sin respuesta'}`;
+    return { status: 502, data: { error: msg } };
   }
   return { status: 200, data: { ok: true } };
 }
@@ -263,7 +274,15 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
 
     if (request.method === 'GET' && url.pathname === '/') {
-      return json({ service: 'midosis-push', status: 'ok' }, 200, cors);
+      return json(
+        {
+          service: 'midosis-push',
+          status: 'ok',
+          vapidPrivateKeySet: Boolean((env.VAPID_PRIVATE_KEY || '').trim()),
+        },
+        200,
+        cors,
+      );
     }
 
     const handler = ROUTES[url.pathname];
