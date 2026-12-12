@@ -1,9 +1,11 @@
 import { localDateStr } from './dateUtils';
 
 /**
- * Calcula horarios de toma basándose en la frecuencia y hora de inicio
+ * Calcula horarios de toma basándose en la frecuencia y hora de inicio.
+ * Para 'personalizado' acepta una `horaFin` opcional (hora tope, "HH:MM"):
+ * se generan tomas cada `intervaloHoras` desde `horaInicio` hasta `horaFin` (inclusive).
  */
-export function calcularHorarios(horaInicio, frecuencia, intervaloHoras = null) {
+export function calcularHorarios(horaInicio, frecuencia, intervaloHoras = null, horaFin = null) {
   const [h, m] = horaInicio.split(':').map(Number);
   const minutosInicio = h * 60 + m;
   const horarios = [];
@@ -28,7 +30,17 @@ export function calcularHorarios(horaInicio, frecuencia, intervaloHoras = null) 
       addHorario(minutosInicio + 16 * 60);
       break;
     case 'personalizado':
-      if (intervaloHoras) {
+      if (intervaloHoras && horaFin) {
+        const [fh, fm] = horaFin.split(':').map(Number);
+        const minutosFin = fh * 60 + fm;
+        if (minutosFin >= minutosInicio) {
+          for (let t = minutosInicio; t <= minutosFin; t += intervaloHoras * 60) {
+            addHorario(t);
+          }
+        } else {
+          addHorario(minutosInicio);
+        }
+      } else if (intervaloHoras) {
         const totalTomas = Math.floor(24 / intervaloHoras);
         for (let i = 0; i < totalTomas; i++) {
           addHorario(minutosInicio + i * intervaloHoras * 60);
@@ -44,12 +56,15 @@ export function calcularHorarios(horaInicio, frecuencia, intervaloHoras = null) 
   return horarios;
 }
 
-export function frecuenciaLabel(frecuencia, intervaloHoras) {
+export function frecuenciaLabel(frecuencia, intervaloHoras, horaFin = null) {
   switch (frecuencia) {
     case '1xdia': return '1 vez al día';
     case 'cada12h': return 'Cada 12 horas';
     case 'cada8h': return 'Cada 8 horas';
-    case 'personalizado': return `Cada ${intervaloHoras}h`;
+    case 'personalizado':
+      return horaFin
+        ? `Cada ${intervaloHoras}h hasta las ${formatHora12h(horaFin)}`
+        : `Cada ${intervaloHoras}h`;
     default: return frecuencia;
   }
 }

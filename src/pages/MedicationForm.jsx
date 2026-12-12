@@ -48,6 +48,9 @@ export default function MedicationForm() {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   });
   const [intervaloHoras, setIntervaloHoras] = useState(6);
+  // Hora tope opcional (solo 'personalizado'): ej. crema solar cada 3h hasta las 16:00
+  const [usarHoraFin, setUsarHoraFin] = useState(false);
+  const [horaFin, setHoraFin] = useState('16:00');
 
   // Duración del tratamiento
   const [duracion, setDuracion] = useState('indefinido');
@@ -62,8 +65,10 @@ export default function MedicationForm() {
   const [guardadoOk, setGuardadoOk] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
 
-  const horariosPrev = calcularHorarios(horaInicio, frecuencia, intervaloHoras);
-  const frecLabel = frecuenciaLabel(frecuencia, intervaloHoras);
+  const horaFinEfectiva = frecuencia === 'personalizado' && usarHoraFin ? horaFin : null;
+  const horaFinInvalida = !!horaFinEfectiva && horaFinEfectiva < horaInicio; // 'HH:MM' compara bien como texto
+  const horariosPrev = calcularHorarios(horaInicio, frecuencia, intervaloHoras, horaFinEfectiva);
+  const frecLabel = frecuenciaLabel(frecuencia, intervaloHoras, horaFinEfectiva);
 
   // Calcular totalDias desde el id de duración
   const getTotalDias = () => {
@@ -85,8 +90,9 @@ export default function MedicationForm() {
     dosis: dosis.trim(),
     frecuencia,
     horaInicio,
-    horarios: calcularHorarios(horaInicio, frecuencia, intervaloHoras),
+    horarios: calcularHorarios(horaInicio, frecuencia, intervaloHoras, horaFinEfectiva),
     intervaloHoras: frecuencia === 'personalizado' ? intervaloHoras : null,
+    horaFin: horaFinEfectiva,
     duracion: duracion === 'indefinido' ? 'indefinido' : duracion === 'diasSemana' ? 'diasSemana' : 'dias',
     totalDias: getTotalDias(),
     diasSemana: duracion === 'diasSemana' ? diasSemana : null,
@@ -95,7 +101,7 @@ export default function MedicationForm() {
   });
 
   const handleGuardar = async () => {
-    if (!nombre.trim() || !dosis.trim()) return;
+    if (!nombre.trim() || !dosis.trim() || horaFinInvalida) return;
     if (duracion === 'diasSemana' && diasSemana.length === 0) return;
     setGuardando(true);
     try {
@@ -116,7 +122,7 @@ export default function MedicationForm() {
 
   // UI: botón guardar agregar otro
   const handleGuardarYOtro = async () => {
-    if (!nombre.trim() || !dosis.trim()) return;
+    if (!nombre.trim() || !dosis.trim() || horaFinInvalida) return;
     if (duracion === 'diasSemana' && diasSemana.length === 0) return;
     setGuardando(true);
     try {
@@ -126,6 +132,7 @@ export default function MedicationForm() {
       setNombre('');
       setDosis('');
       setFrecuencia('1xdia');
+      setUsarHoraFin(false);
       setDuracion('indefinido');
       setDiasSemanaSel([]);
       setUsarFechaFin(false);
@@ -248,7 +255,7 @@ export default function MedicationForm() {
           >
             <label className="form-label">Intervalo en horas</label>
             <div style={{ display: 'flex', gap: 8 }}>
-              {[2, 3, 4, 6].map((h) => (
+              {[1, 2, 3, 4, 5, 6].map((h) => (
                 <motion.button
                   key={h}
                   className={`chip ${intervaloHoras === h ? 'selected' : ''}`}
@@ -259,6 +266,43 @@ export default function MedicationForm() {
                 </motion.button>
               ))}
             </div>
+
+            {/* Hora tope opcional */}
+            <div
+              onClick={() => setUsarHoraFin(v => !v)}
+              style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', padding: '14px 0 4px' }}
+            >
+              <div style={{
+                width: 22, height: 22, borderRadius: 6,
+                border: `2px solid ${usarHoraFin ? 'var(--color-primary)' : 'var(--border-medium)'}`,
+                background: usarHoraFin ? 'var(--color-primary)' : 'transparent',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                transition: 'all 0.2s', flexShrink: 0,
+              }}>
+                {usarHoraFin && <span style={{ color: 'white', fontSize: 13, fontWeight: 900 }}>✓</span>}
+              </div>
+              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                ¿Tiene hora tope? (ej: crema solar hasta las 4 PM)
+              </span>
+            </div>
+
+            <AnimatePresence>
+              {usarHoraFin && (
+                <motion.div
+                  style={{ background: 'var(--bg-card)', borderRadius: 'var(--radius-lg)', padding: 20, marginTop: 8 }}
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                >
+                  <TimePicker value={horaFin} onChange={setHoraFin} label="Hora tope (última toma)" />
+                  {horaFinInvalida && (
+                    <p style={{ fontSize: '0.75rem', color: 'var(--color-missed)', marginTop: 10, textAlign: 'center' }}>
+                      La hora tope debe ser posterior a la hora de primera toma
+                    </p>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </motion.div>
         )}
       </AnimatePresence>
@@ -432,7 +476,7 @@ export default function MedicationForm() {
       <motion.button
         className="btn btn-primary"
         onClick={handleGuardar}
-        disabled={!nombre.trim() || !dosis.trim() || guardando || (duracion === 'diasSemana' && diasSemana.length === 0)}
+        disabled={!nombre.trim() || !dosis.trim() || guardando || horaFinInvalida || (duracion === 'diasSemana' && diasSemana.length === 0)}
         whileTap={{ scale: 0.96 }}
         style={{ marginBottom: 10 }}
       >
@@ -443,7 +487,7 @@ export default function MedicationForm() {
       <motion.button
         className="btn btn-ghost w-full"
         onClick={handleGuardarYOtro}
-        disabled={!nombre.trim() || !dosis.trim() || guardando || (duracion === 'diasSemana' && diasSemana.length === 0)}
+        disabled={!nombre.trim() || !dosis.trim() || guardando || horaFinInvalida || (duracion === 'diasSemana' && diasSemana.length === 0)}
         whileTap={{ scale: 0.96 }}
         style={{ marginBottom: 10 }}
       >

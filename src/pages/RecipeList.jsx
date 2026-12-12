@@ -152,7 +152,7 @@ export default function RecipeList() {
                                   <div style={{ flex: 1 }}>
                                     <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{med.nombre}</div>
                                     <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                      {med.dosis} · {frecuenciaLabel(med.frecuencia, med.intervaloHoras)}
+                                      {med.dosis} · {frecuenciaLabel(med.frecuencia, med.intervaloHoras, med.horaFin)}
                                     </div>
                                     <div style={{ fontSize: '0.75rem', color: 'var(--color-primary-light)', marginTop: 2 }}>
                                       {(med.horarios || []).join(' · ')}
