@@ -16,6 +16,7 @@ import { pushConfigured, pushSupported, pushWasEnabled, subscribeToPush, syncRem
 // Días hacia adelante que se envían al servidor push (se renuevan cada vez que abres la app)
 const PUSH_DAYS = 14;
 import { localDateStr } from './utils/dateUtils';
+import { getAvisoPrevio } from './utils/preferences';
 
 const NAV_ITEMS = [
   { to: '/', icon: Home, label: 'Hoy' },
@@ -59,7 +60,7 @@ function useNotificationEngine() {
   }, []);
 
   // Construye la lista de recordatorios de los próximos `dias` días
-  // (exacto + aviso 5 min antes), saltando lo ya tomado hoy.
+  // (exacto + aviso 5 min antes si está activado), saltando lo ya tomado hoy.
   const buildReminders = useCallback(async (dias) => {
     const ahora = new Date();
     const hoyStr = localDateStr(ahora);
@@ -74,6 +75,9 @@ function useNotificationEngine() {
     const tomadas = new Set(
       logsHoy.filter(l => l.estado === 'tomado').map(l => `${l.medicamentoId}-${l.hora}`)
     );
+
+    // Aviso 5 min antes: opcional (Ajustes). Por defecto solo llega la alerta a la hora exacta.
+    const avisoPrevio = getAvisoPrevio();
 
     const lista = [];
 
@@ -108,9 +112,9 @@ function useNotificationEngine() {
             ...doseData,
           });
 
-          // 5 min antes
+          // 5 min antes (solo si el usuario lo activó en Ajustes)
           const tsPre = tsMs - 5 * 60 * 1000;
-          if (tsPre > Date.now()) {
+          if (avisoPrevio && tsPre > Date.now()) {
             lista.push({
               id: `pre-${fecha}-${key}`,
               title: '⏰ En 5 minutos',

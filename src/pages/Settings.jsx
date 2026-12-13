@@ -4,6 +4,7 @@ import { Download, Upload, Bell, BellOff, Trash2, Info, ChevronRight, BellRing }
 import { exportarDatos, importarDatos } from '../db/database';
 import { useNotifications } from '../hooks/useNotifications';
 import { localDateStr } from '../utils/dateUtils';
+import { getAvisoPrevio, setAvisoPrevio } from '../utils/preferences';
 
 export default function Settings() {
   const { permiso, solicitarPermiso, soportado, pushEstado, activarPush, desactivarPush, probarPush } = useNotifications();
@@ -12,7 +13,15 @@ export default function Settings() {
   const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState(null);
   const [testando, setTestando] = useState(false);
+  const [avisoPrevio, setAvisoPrevioState] = useState(getAvisoPrevio);
   const fileRef = useRef(null);
+
+  const toggleAvisoPrevio = () => {
+    const nuevo = !avisoPrevio;
+    setAvisoPrevioState(nuevo);
+    setAvisoPrevio(nuevo);
+    showMsg(nuevo ? '⏰ Te avisaremos 5 minutos antes de cada toma' : 'Solo te avisaremos a la hora exacta');
+  };
 
   const showMsg = (text, tipo = 'success') => {
     setMessage({ text, tipo });
@@ -242,6 +251,24 @@ export default function Settings() {
               <BellRing size={18} />
               {testando ? 'Enviando...' : '🔔 Probar notificación ahora'}
             </motion.button>
+
+            {/* Aviso 5 minutos antes (opcional) */}
+            <div
+              onClick={toggleAvisoPrevio}
+              style={{ display: 'flex', alignItems: 'center', gap: 14, padding: 16, marginBottom: 10, background: 'var(--bg-card)', border: `1px solid ${avisoPrevio ? 'rgba(108,99,255,0.35)' : 'var(--border-subtle)'}`, borderRadius: 'var(--radius-md)', cursor: 'pointer' }}
+            >
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>⏰ Notificar 5 minutos antes</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 2, lineHeight: 1.5 }}>
+                  {avisoPrevio
+                    ? 'Recibirás un aviso 5 min antes y otro a la hora exacta de cada medicamento'
+                    : 'Desactivado: recibirás solo una alerta a la hora exacta de cada medicamento'}
+                </div>
+              </div>
+              <div style={{ width: 46, height: 26, borderRadius: 13, background: avisoPrevio ? 'var(--color-primary)' : 'rgba(255,255,255,0.15)', position: 'relative', transition: 'background 0.2s', flexShrink: 0 }}>
+                <div style={{ position: 'absolute', top: 3, left: avisoPrevio ? 23 : 3, width: 20, height: 20, borderRadius: '50%', background: 'white', transition: 'left 0.2s' }} />
+              </div>
+            </div>
 
             {/* ── Alertas en la nube (funcionan con la app cerrada) ── */}
             {pushEstado !== 'sin-config' && (
